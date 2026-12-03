@@ -1,0 +1,10 @@
+# Build output (binaries are distributed separately)
+dist/
+*.test
+*.out
+# Generated reports (contain browsing hostnames)
+PQC Checker Reports/
+pqc-report-*.html
+pqc-report-*.json
+pqc-report-*.csv
+.DS_Store

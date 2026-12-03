@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>{{.Title}}</title>
+<style>
+:root{
+  color-scheme:light;
+  --page:#f6f7f9; --surface:#ffffff; --surface-2:#f2f3f5; --ink:#191919; --ink-2:#5f6368; --ink-3:#8a8f96;
+  --hair:#e7e7e7; --axis:#c2c2c2; --ring:rgba(11,11,11,.10); --accent:#257de0; --accent-ink:#1b5fb0;
+  --good:#0aac23; --warning:#fbb315; --serious:#f18a59; --critical:#dc3c3d; --neutral:#8a8f96; --muted:#c2c2c2;
+  --good-ink:#006c10; --bar:#257de0; --shadow:0 1px 2px rgba(0,0,0,.04),0 2px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark){
+  :root:where(:not([data-theme="light"])){
+    color-scheme:dark;
+    --page:#0b0b0b; --surface:#191919; --surface-2:#222222; --ink:#efefef; --ink-2:#a8a8a8; --ink-3:#7c7c7c;
+    --hair:#303030; --axis:#474747; --ring:rgba(255,255,255,.10); --accent:#338ced; --accent-ink:#7db6f5;
+    --neutral:#7c7c7c; --muted:#4a4a4a; --good-ink:#53c556; --bar:#338ced; --shadow:none;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --page:#0b0b0b; --surface:#191919; --surface-2:#222222; --ink:#efefef; --ink-2:#a8a8a8; --ink-3:#7c7c7c;
+  --hair:#303030; --axis:#474747; --ring:rgba(255,255,255,.10); --accent:#338ced; --accent-ink:#7db6f5;
+  --neutral:#7c7c7c; --muted:#4a4a4a; --good-ink:#53c556; --bar:#338ced; --shadow:none;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent-ink)}
+.wrap{max-width:1320px;margin:0 auto;padding:28px 24px 64px}
+header.top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px}
+.brand{display:flex;gap:12px;align-items:center}
+.logo{width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,#257de0,#0aac23);display:grid;place-items:center;color:#fff;font-weight:700;font-size:15px;letter-spacing:.5px}
+h1{font-size:22px;margin:0;font-weight:650;letter-spacing:-.01em}
+.sub{color:var(--ink-2);font-size:13px;margin-top:2px}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--ring);color:var(--ink-2);font-size:12px;white-space:nowrap}
+.btn{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:0;background:var(--surface);color:var(--ink);box-shadow:inset 0 0 0 1px var(--ring);cursor:pointer}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);color:#fff;box-shadow:none}
+.headline{background:var(--surface);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--ring);margin-bottom:16px;font-size:16px}
+.headline b{font-weight:650}
+.headline .small{display:block;color:var(--ink-2);font-size:13px;margin-top:4px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--surface);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow),inset 0 0 0 1px var(--ring)}
+.kpi .lab{display:flex;align-items:center;gap:6px;color:var(--ink-2);font-size:12px;font-weight:500}
+.kpi .val{font-size:28px;font-weight:650;margin-top:4px;letter-spacing:-.02em}
+.kpi .pct{color:var(--ink-2);font-size:12px}
+.card{background:var(--surface);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow),inset 0 0 0 1px var(--ring);margin-bottom:16px}
+.card h2{font-size:15px;margin:0 0 2px;font-weight:650}
+.card .desc{color:var(--ink-2);font-size:12.5px;margin:0 0 14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:12px;font-size:12.5px;color:var(--ink)}
+.legend .it{display:flex;align-items:center;gap:6px}
+.legend .n{color:var(--ink-2)}
+.ic{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;font-size:10px;font-weight:800;color:#fff;flex:none;line-height:1}
+.ic.good{background:var(--good)} .ic.warning{background:var(--warning);color:#0b0b0b} .ic.serious{background:var(--serious)}
+.ic.critical{background:var(--critical)} .ic.neutral{background:var(--neutral)} .ic.muted{background:var(--muted);color:var(--ink)}
+.pill{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12.5px}
+svg text{fill:var(--ink-2);font:12px system-ui,-apple-system,"Segoe UI",sans-serif}
+svg .val{fill:var(--ink);font-variant-numeric:tabular-nums}
+.fix{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:900px){.fix{grid-template-columns:1fr}}
+.fix h3{font-size:13px;margin:0 0 8px;color:var(--ink-2);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.fixlist{list-style:none;margin:0;padding:0}
+.fixlist li{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:10px 0;border-top:1px solid var(--hair)}
+.fixlist li:first-child{border-top:0}
+.fixlist .h{font-weight:600;word-break:break-all;cursor:pointer}
+.fixlist .h:hover{color:var(--accent-ink)}
+.fixlist .m{color:var(--ink-2);font-size:12px;grid-column:1/-1}
+.empty{color:var(--ink-2);font-size:13px;padding:8px 0}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.toolbar input[type=search]{font:inherit;font-size:13px;padding:6px 10px;border-radius:8px;border:0;box-shadow:inset 0 0 0 1px var(--ring);background:var(--surface);color:var(--ink);min-width:220px}
+.seg{display:inline-flex;border-radius:8px;box-shadow:inset 0 0 0 1px var(--ring);overflow:hidden}
+.seg button{font:inherit;font-size:12.5px;border:0;background:transparent;color:var(--ink-2);padding:6px 10px;cursor:pointer}
+.seg button.on{background:var(--surface-2);color:var(--ink);font-weight:600}
+.fchip{font:inherit;font-size:12px;border:0;border-radius:999px;padding:4px 10px 4px 6px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--ring);color:var(--ink);cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.fchip.off{opacity:.45}
+.fchip .n{color:var(--ink-2)}
+.spacer{flex:1}
+.tablewrap{overflow-x:auto;border-radius:10px;box-shadow:inset 0 0 0 1px var(--ring)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:8px 7px;border-bottom:1px solid var(--hair);vertical-align:top}
+th{position:sticky;top:0;background:var(--surface-2);font-weight:600;font-size:12px;color:var(--ink-2);cursor:pointer;user-select:none;white-space:nowrap}
+th .arr{opacity:.5;margin-left:4px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tbody tr.row{cursor:pointer}
+tbody tr.row:hover{background:var(--surface-2)}
+tbody tr.row.open{background:var(--surface-2)}
+td{white-space:nowrap}
+td.host{font-weight:600;white-space:normal;overflow-wrap:break-word;min-width:140px;max-width:200px}
+td.iss{max-width:128px;overflow:hidden;text-overflow:ellipsis}
+.ptable td{white-space:nowrap}.ptable td.pn{white-space:normal}.ptable td.err{white-space:normal}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:5px;background:var(--surface-2);color:var(--ink-2);box-shadow:inset 0 0 0 1px var(--ring);margin-left:4px;font-weight:500;white-space:nowrap}
+.yes{color:var(--good-ink);font-weight:600} .no{color:var(--ink-2)} .na{color:var(--ink-3)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+tr.detail td{background:var(--surface-2);padding:14px 16px;white-space:normal}
+.dgrid{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}
+@media (max-width:900px){.dgrid{grid-template-columns:1fr}}
+.dgrid h4{margin:0 0 6px;font-size:12px;color:var(--ink-2);text-transform:uppercase;letter-spacing:.04em}
+.ptable{width:100%;font-size:12.5px;background:var(--surface);border-radius:8px;box-shadow:inset 0 0 0 1px var(--ring)}
+.ptable th{position:static;background:transparent;cursor:default}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12.5px;background:var(--surface);border-radius:8px;padding:10px 12px;box-shadow:inset 0 0 0 1px var(--ring)}
+.kv dt{color:var(--ink-2)} .kv dd{margin:0;word-break:break-word}
+.hint{margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--ring);font-size:12.5px}
+.hint b{display:block;margin-bottom:2px}
+.method{columns:2 360px;column-gap:28px;font-size:13px;color:var(--ink)}
+.method p,.method ul{margin:0 0 10px;break-inside:avoid}
+.method h3{font-size:13px;margin:0 0 4px;break-after:avoid}
+.method ul{padding-left:18px}
+.foot{color:var(--ink-3);font-size:12px;text-align:center;margin-top:24px}
+#tip{position:fixed;pointer-events:none;z-index:10;background:var(--surface);color:var(--ink);box-shadow:0 4px 16px rgba(0,0,0,.18),inset 0 0 0 1px var(--ring);border-radius:8px;padding:8px 10px;font-size:12px;opacity:0;transition:opacity .08s;max-width:320px}
+#tip b{display:block;font-size:12.5px;margin-bottom:2px;word-break:break-all}
+.bartrack{fill:var(--surface-2)}
+.hit{fill:transparent;cursor:default}
+.mark:hover{filter:brightness(1.08)}
+@media print{
+  .toolbar,.btn,#themeBtn{display:none!important}
+  body{background:#fff}
+  .card,.kpi,.headline{box-shadow:inset 0 0 0 1px #ddd}
+  tr.detail{display:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="brand">
+        <div class="logo" aria-hidden="true">PQ</div>
+        <div>
+          <h1>PQC Checker</h1>
+          <div class="sub">Post-quantum key exchange report for the sites you visit</div>
+        </div>
+      </div>
+      <div class="meta" id="meta"></div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn" id="themeBtn" type="button">Theme</button>
+      <button class="btn" type="button" onclick="window.print()">Print</button>
+    </div>
+  </header>
+
+  <div class="headline" id="headline"></div>
+  <div class="kpis" id="kpis"></div>
+
+  <section class="card">
+    <h2>Verdict breakdown</h2>
+    <p class="desc">Each site visited in the lookback window was tested with the same post-quantum key shares Chrome and Edge send. Bars are proportional to the number of sites.</p>
+    <div id="verdictBar"></div>
+    <div class="legend" id="verdictLegend"></div>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Most-visited sites without post-quantum key exchange</h2>
+      <p class="desc">Ranked by visits in the lookback window; color shows the verdict.</p>
+      <div id="topBad"></div>
+    </section>
+    <section class="card">
+      <h2>Key exchange negotiated</h2>
+      <p class="desc">Group chosen by each server for a browser-equivalent handshake (sites that answered).</p>
+      <div id="groups"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Fix these first</h2>
+    <p class="desc">Highest priority = worst verdict × how often and how recently you visit. Internal apps can be fixed by your own teams; external services need a vendor request.</p>
+    <div class="fix">
+      <div><h3>Internal applications</h3><ul class="fixlist" id="fixInt"></ul></div>
+      <div><h3>External services</h3><ul class="fixlist" id="fixExt"></ul></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>All sites</h2>
+    <p class="desc">Click a row for the full handshake details, certificate and remediation hint. Columns are sortable.</p>
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Search hostnames…" aria-label="Search hostnames">
+      <div class="seg" id="scope">
+        <button data-v="all" class="on">All</button><button data-v="internal">Internal</button><button data-v="external">External</button>
+      </div>
+      <span id="vchips" style="display:contents"></span>
+      <span class="spacer"></span>
+      <span class="chip" id="shown"></span>
+      <button class="btn" id="csvBtn" type="button">Export CSV</button>
+    </div>
+    <div class="tablewrap">
+      <table id="tbl">
+        <thead><tr>
+          <th data-k="host">Site</th>
+          <th data-k="visits" class="num">Visits</th>
+          <th data-k="last">Last seen</th>
+          <th data-k="verdict">Verdict</th>
+          <th data-k="used">Used PQC</th>
+          <th data-k="supp" title="Completes a handshake when only post-quantum groups are offered">Compliant</th>
+          <th data-k="cnsa" title="Supports ML-KEM-1024 (CNSA 2.0)">CNSA</th>
+          <th data-k="group">Key exchange</th>
+          <th data-k="tls">TLS</th>
+          <th data-k="issuer">Issuer</th>
+          <th data-k="net">Network</th>
+          <th data-k="prio" class="num" title="Worst verdict × visits × recency">Priority</th>
+        </tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Browsers and profiles read</h2>
+    <p class="desc">Only each profile's <code>History</code> database was read. Cookies, saved passwords, autofill, sessions and preferences were not accessed.</p>
+    <div id="sources"></div>
+  </section>
+
+  <section class="card">
+    <h2>How to read this report</h2>
+    <div class="method" id="method"></div>
+  </section>
+
+  <div class="foot" id="foot"></div>
+</div>
+<div id="tip" role="tooltip"></div>
+
+<script type="application/json" id="data">{{.Data}}</script>
+<script>
+(function(){
+"use strict";
+var D = JSON.parse(document.getElementById('data').textContent);
+var M = D.meta, R = D.results || [];
+
+// ---------- helpers ----------
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function $(id){return document.getElementById(id);}
+function pct(n,d){return d? Math.round(100*n/d) : 0;}
+function fmtDate(s){ if(!s) return ''; var d=new Date(s); if(isNaN(d)||d.getFullYear()<2000) return ''; var o={month:'short',day:'numeric'}; if(d.getFullYear()!==new Date(M.generatedAt).getFullYear()) o.year='numeric'; return d.toLocaleDateString(undefined,o); }
+function fmtDateLong(s){ var d=new Date(s); if(isNaN(d)) return ''; return d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}); }
+function fmtDT(s){ var d=new Date(s); return d.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}); }
+function ago(s){ var d=new Date(s); if(isNaN(d)) return ''; var days=Math.floor((Date.now()-d)/864e5); return days<=0?'today':days===1?'yesterday':days+' days ago'; }
+function trunc(s,n){ s=String(s); return s.length>n? s.slice(0,n-1)+'…' : s; }
+
+var VERDICTS = [
+  {k:'pqc',               cls:'good',     icon:'✓'},
+  {k:'pqc-not-preferred', cls:'warning',  icon:'!'},
+  {k:'classical',         cls:'serious',  icon:'✕'},
+  {k:'legacy-tls',        cls:'critical', icon:'‼'},
+  {k:'pq-breaks',         cls:'critical', icon:'⚡'},
+  {k:'inspected',         cls:'neutral',  icon:'?'},
+  {k:'unreachable',       cls:'muted',    icon:'–'}
+];
+var VBY = {}; VERDICTS.forEach(function(v,i){ v.order=i; v.label=(M.labels||{})[v.k]||v.k; VBY[v.k]=v; });
+var COLOR = {good:'var(--good)',warning:'var(--warning)',serious:'var(--serious)',critical:'var(--critical)',neutral:'var(--neutral)',muted:'var(--muted)'};
+function vinfo(k){ return VBY[k] || {k:k,cls:'muted',icon:'?',label:k,order:99}; }
+function pill(k){ var v=vinfo(k); return '<span class="pill"><span class="ic '+v.cls+'" aria-hidden="true">'+v.icon+'</span>'+esc(v.label)+'</span>'; }
+function yesno(b, naCond){ if(naCond) return '<span class="na">n/a</span>'; return b? '<span class="yes">✓ Yes</span>' : '<span class="no">✕ No</span>'; }
+
+// ---------- tooltip ----------
+var tip = $('tip');
+function showTip(e, html){ tip.innerHTML = html; tip.style.opacity = 1; moveTip(e); }
+function moveTip(e){ var x=e.clientX+14, y=e.clientY+14, w=tip.offsetWidth, h=tip.offsetHeight;
+  if(x+w>innerWidth-8) x=e.clientX-w-14; if(y+h>innerHeight-8) y=e.clientY-h-14; tip.style.left=x+'px'; tip.style.top=y+'px'; }
+function hideTip(){ tip.style.opacity = 0; }
+function bindTips(root){ root.querySelectorAll('[data-tip]').forEach(function(el){
+  el.addEventListener('mouseenter',function(e){showTip(e, el.getAttribute('data-tip'));});
+  el.addEventListener('mousemove',moveTip); el.addEventListener('mouseleave',hideTip); }); }
+
+// ---------- theme ----------
+(function(){
+  var stored=null; try{ stored=localStorage.getItem('pqc-theme'); }catch(e){}
+  if(stored) document.documentElement.setAttribute('data-theme',stored);
+  $('themeBtn').addEventListener('click',function(){
+    var cur=document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+    var next=cur==='dark'?'light':'dark'; document.documentElement.setAttribute('data-theme',next);
+    try{ localStorage.setItem('pqc-theme',next); }catch(e){}
+  });
+})();
+
+// ---------- derived values ----------
+var counts = {}; VERDICTS.forEach(function(v){counts[v.k]=0;});
+var used=0, supp=0, cnsa=0, compliant=0, measured=0, internalN=0;
+R.forEach(function(r){ var a=r.assessment; counts[a.verdict]=(counts[a.verdict]||0)+1;
+  if(a.usedPqc && a.measured==='site') used++; if(a.supportsPqc && a.measured==='site') supp++;
+  if(a.cnsa2 && a.measured==='site') cnsa++; if(a.compliant) compliant++; if(a.measured==='site') measured++; if(r.internal) internalN++; });
+var N = R.length;
+var needAttention = R.filter(function(r){return r.assessment.severity>=2;}).length;
+var policyName = M.policy==='cnsa2' ? 'CNSA 2.0 (ML-KEM-1024 only)' : 'Hybrid ML-KEM (any standardized PQ hybrid)';
+
+// ---------- header ----------
+$('meta').innerHTML = [
+  'Generated '+esc(fmtDT(M.generatedAt)),
+  'Last '+esc(M.lookbackDays)+' days',
+  'Top '+esc(M.topN>0?M.topN:'all')+' sites',
+  'Policy: '+esc(policyName),
+  'Network: '+esc(trunc(M.proxy,70))
+].map(function(s){return '<span class="chip">'+s+'</span>';}).join('');
+
+if(!N){
+  $('headline').innerHTML = '<b>No sites to evaluate.</b><span class="small">No https/http history was found in the last '+esc(M.lookbackDays)+' days for the browsers checked.</span>';
+} else {
+  var hl = '<b>'+used+' of '+measured+'</b> sites measured directly negotiated post-quantum key exchange'+
+    ' ('+pct(used,measured)+'%). <b>'+needAttention+'</b> need attention.';
+  var sm = [];
+  if(counts['inspected']) sm.push(counts['inspected']+' site'+(counts['inspected']>1?'s were':' was')+' answered by a TLS inspection proxy, so the real site could not be measured from this network.');
+  if(counts['unreachable']) sm.push(counts['unreachable']+' could not be reached.');
+  sm.push(N+' of '+M.totalUnique+' unique sites in your history were evaluated'+(M.truncated? ' (limited to the top '+M.topN+')':'')+'.');
+  $('headline').innerHTML = hl + '<span class="small">'+esc(sm.join(' '))+'</span>';
+}
+
+// ---------- KPI tiles ----------
+function kpi(label, val, sub, cls, icon){
+  return '<div class="kpi"><div class="lab">'+(cls?'<span class="ic '+cls+'" aria-hidden="true">'+icon+'</span>':'')+esc(label)+'</div>'+
+    '<div class="val">'+esc(val)+'</div><div class="pct">'+esc(sub||'')+'</div></div>';
+}
+$('kpis').innerHTML = [
+  kpi('Sites evaluated', N, internalN+' internal · '+(N-internalN)+' external'),
+  kpi('Used PQC', used, pct(used,measured)+'% of measured sites', 'good','✓'),
+  kpi(M.policy==='cnsa2'?'Compliant (CNSA 2.0)':'PQC compliant', compliant, pct(compliant,measured)+'% support PQ when offered', 'good','✓'),
+  kpi('Not preferred', counts['pqc-not-preferred'], 'support PQ, chose classical', 'warning','!'),
+  kpi('Classical only', counts['classical'], 'TLS 1.3 without PQ', 'serious','✕'),
+  kpi('Legacy / breaks', counts['legacy-tls']+counts['pq-breaks'], 'TLS ≤ 1.2 or fails with PQ', 'critical','‼'),
+  kpi('Inspected', counts['inspected'], 'proxy answered, not the site', 'neutral','?'),
+  kpi('Unreachable', counts['unreachable'], 'no TLS connection', 'muted','–')
+].join('');
+
+// ---------- verdict segmented bar ----------
+(function(){
+  var W=1000, H=30, gap=2, x=0;
+  var segs = VERDICTS.filter(function(v){return counts[v.k]>0;});
+  var total = N || 1, avail = W - gap*Math.max(0,segs.length-1);
+  var s = '<svg viewBox="0 0 '+W+' '+H+'" width="100%" height="'+H+'" preserveAspectRatio="none" role="img" aria-label="Verdict breakdown">';
+  if(!segs.length) s += '<rect x="0" y="0" width="'+W+'" height="'+H+'" rx="6" class="bartrack"/>';
+  segs.forEach(function(v,i){
+    var w = Math.max(3, avail*counts[v.k]/total);
+    var first=i===0, last=i===segs.length-1, r=6;
+    var path = roundedRect(x,0,w,H, first?r:0, last?r:0);
+    s += '<path class="mark" d="'+path+'" fill="'+COLOR[v.cls]+'" data-tip="'+esc('<b>'+v.label+'</b>'+counts[v.k]+' sites · '+pct(counts[v.k],total)+'%')+'"/>';
+    x += w + gap;
+  });
+  s += '</svg>';
+  $('verdictBar').innerHTML = s;
+  $('verdictLegend').innerHTML = VERDICTS.map(function(v){
+    return '<span class="it"><span class="ic '+v.cls+'" aria-hidden="true">'+v.icon+'</span>'+esc(v.label)+' <span class="n">'+counts[v.k]+' · '+pct(counts[v.k],N)+'%</span></span>';
+  }).join('');
+  bindTips($('verdictBar'));
+})();
+function roundedRect(x,y,w,h,rl,rr){
+  rl=Math.min(rl,w/2,h/2); rr=Math.min(rr,w/2,h/2);
+  return 'M'+(x+rl)+','+y+' H'+(x+w-rr)+(rr?' A'+rr+','+rr+' 0 0 1 '+(x+w)+','+(y+rr):'')+' V'+(y+h-rr)+(rr?' A'+rr+','+rr+' 0 0 1 '+(x+w-rr)+','+(y+h):'')+
+    ' H'+(x+rl)+(rl?' A'+rl+','+rl+' 0 0 1 '+x+','+(y+h-rl):'')+' V'+(y+rl)+(rl?' A'+rl+','+rl+' 0 0 1 '+(x+rl)+','+y:'')+' Z';
+}
+
+// ---------- horizontal bar chart ----------
+function hbars(el, items, opts){
+  if(!items.length){ el.innerHTML='<div class="empty">'+esc(opts.empty)+'</div>'; return; }
+  var rowH=26, barH=14, labelW=opts.labelW||190, W=560, valW=72;
+  var H = items.length*rowH + 6, plotW = W-labelW-valW;
+  var max = Math.max.apply(null, items.map(function(i){return i.v;})) || 1;
+  var s = '<svg viewBox="0 0 '+W+' '+H+'" width="100%" role="img" aria-label="'+esc(opts.aria)+'">';
+  s += '<line x1="'+labelW+'" x2="'+labelW+'" y1="0" y2="'+(H-4)+'" stroke="var(--axis)" stroke-width="1"/>';
+  items.forEach(function(it,i){
+    var y = i*rowH + (rowH-barH)/2, w = Math.max(2, plotW*it.v/max);
+    s += '<text x="'+(labelW-8)+'" y="'+(y+barH/2+4)+'" text-anchor="end">'+esc(trunc(it.label, opts.maxLabel||30))+'</text>';
+    s += '<path class="mark" d="'+roundedRect(labelW, y, w, barH, 0, 4)+'" fill="'+it.color+'"/>';
+    s += '<text class="val" x="'+(labelW+w+6)+'" y="'+(y+barH/2+4)+'">'+esc(it.vlabel||it.v)+'</text>';
+    s += '<rect class="hit" x="0" y="'+(i*rowH)+'" width="'+W+'" height="'+rowH+'" data-tip="'+esc(it.tip)+'"'+(it.host?' data-host="'+esc(it.host)+'"':'')+'/>';
+  });
+  s += '</svg>';
+  el.innerHTML = s;
+  bindTips(el);
+  el.querySelectorAll('[data-host]').forEach(function(h){ h.style.cursor='pointer'; h.addEventListener('click',function(){ focusHost(h.getAttribute('data-host')); }); });
+}
+
+(function(){
+  var bad = R.filter(function(r){ var v=r.assessment.verdict; return v!=='pqc' && v!=='unreachable'; })
+    .sort(function(a,b){ return b.visits-a.visits; }).slice(0,15);
+  hbars($('topBad'), bad.map(function(r){ var v=vinfo(r.assessment.verdict);
+    return {label:r.host, host:r.host, v:r.visits, color:COLOR[v.cls],
+      tip:'<b>'+esc(r.host)+'</b>'+esc(v.label)+' · '+r.visits+' visits'+(r.internal?' · internal':'')};
+  }), {aria:'Most visited sites without PQC', empty:'Every reachable site you visited negotiated post-quantum key exchange.'});
+
+  var g = {};
+  R.forEach(function(r){ var a=r.probes && r.probes.browser; if(a && a.ok && a.group){ var k=a.group; g[k]=g[k]||{n:0,pq:a.pq}; g[k].n++; } });
+  var gi = Object.keys(g).map(function(k){return {k:k,n:g[k].n,pq:g[k].pq};}).sort(function(a,b){return b.n-a.n;});
+  var tot = gi.reduce(function(s,x){return s+x.n;},0);
+  hbars($('groups'), gi.map(function(x){
+    return {label:x.k+(x.pq?'  (PQ)':''), v:x.n, vlabel:x.n+' · '+pct(x.n,tot)+'%', color:'var(--bar)',
+      tip:'<b>'+esc(x.k)+'</b>'+(x.pq?'Post-quantum hybrid':'Classical (quantum-vulnerable)')+' · '+x.n+' sites'};
+  }), {aria:'Key exchange groups negotiated', empty:'No successful handshakes.', labelW:170, maxLabel:26});
+})();
+
+// ---------- fix-first lists ----------
+(function(){
+  function list(el, rows){
+    rows = rows.filter(function(r){return r.priority>0 && r.assessment.measured!=='proxy';})
+      .sort(function(a,b){return b.priority-a.priority;}).slice(0,8);
+    if(!rows.length){ el.innerHTML='<li class="empty">Nothing to fix here.</li>'; return; }
+    el.innerHTML = rows.map(function(r){
+      return '<li><span class="h" data-host="'+esc(r.host)+'">'+esc(r.host)+'</span>'+pill(r.assessment.verdict)+
+        '<span class="m">'+r.visits+' visits · last '+esc(ago(r.lastVisit))+' · '+esc(trunc(r.assessment.hint,150))+'</span></li>';
+    }).join('');
+    el.querySelectorAll('[data-host]').forEach(function(h){ h.addEventListener('click',function(){ focusHost(h.getAttribute('data-host')); }); });
+  }
+  list($('fixInt'), R.filter(function(r){return r.internal;}));
+  list($('fixExt'), R.filter(function(r){return !r.internal;}));
+})();
+
+// ---------- table ----------
+var state = {q:'', scope:'all', off:{}, sort:'prio', dir:-1, open:{}};
+function key(r, k){
+  var a=r.probes&&r.probes.browser||{}, as=r.assessment;
+  switch(k){
+    case 'host': return r.host; case 'visits': return r.visits; case 'last': return r.lastVisit;
+    case 'verdict': return vinfo(as.verdict).order; case 'used': return as.usedPqc?1:0; case 'supp': return as.supportsPqc?1:0;
+    case 'cnsa': return as.cnsa2?1:0; case 'group': return a.group||''; case 'tls': return a.version||'';
+    case 'issuer': return (r.trust&&r.trust.cert&&r.trust.cert.issuer)||''; case 'net': return (r.internal?'0':'1')+r.trust.status;
+    case 'prio': return r.priority;
+  }
+}
+function filtered(){
+  var q=state.q.toLowerCase();
+  return R.filter(function(r){
+    if(q && r.host.indexOf(q)<0) return false;
+    if(state.scope==='internal' && !r.internal) return false;
+    if(state.scope==='external' && r.internal) return false;
+    if(state.off[r.assessment.verdict]) return false;
+    return true;
+  }).sort(function(a,b){
+    var x=key(a,state.sort), y=key(b,state.sort);
+    if(x<y) return -state.dir; if(x>y) return state.dir; return b.visits-a.visits;
+  });
+}
+function netCell(r){
+  var t=r.trust||{}, s=r.internal?'Internal':'External';
+  if(t.status==='intercepted') s+='<span class="tag" title="'+esc((t.vendor?t.vendor+': ':'')+(t.detail||''))+'">Inspected</span>';
+  else if(t.status==='internal-pki') s+='<span class="tag">Private CA</span>';
+  else if(t.status==='untrusted') s+='<span class="tag" title="'+esc(t.detail||'')+'">Cert issue</span>';
+  if(r.httpOnly) s+='<span class="tag" title="Visited over plain HTTP">HTTP</span>';
+  return s;
+}
+function render(){
+  var rows = filtered();
+  $('shown').textContent = rows.length+' of '+N+' sites';
+  var h = '';
+  rows.forEach(function(r){
+    var a=r.probes&&r.probes.browser||{}, as=r.assessment, c=r.trust&&r.trust.cert;
+    var unreach = as.verdict==='unreachable';
+    var proxied = as.measured==='proxy';
+    var grp = a.ok && a.group ? '<span class="mono">'+esc(a.group)+'</span>'+(a.hrr?'<span class="tag" title="HelloRetryRequest">HRR</span>':'') : '<span class="na">–</span>';
+    var open = !!state.open[r.host+':'+r.port];
+    h += '<tr class="row'+(open?' open':'')+'" data-id="'+esc(r.host+':'+r.port)+'">'+
+      '<td class="host">'+esc(r.host).replace(/\./g,'.<wbr>')+(r.port!==443?'<span class="na">:'+r.port+'</span>':'')+'</td>'+
+      '<td class="num">'+r.visits+'</td>'+
+      '<td title="'+esc(fmtDT(r.lastVisit))+'">'+esc(fmtDate(r.lastVisit))+'</td>'+
+      '<td>'+pill(as.verdict)+'</td>'+
+      '<td>'+(proxied? '<span class="na" title="Measured the inspection proxy, not the site">proxy '+(as.usedPqc?'✓':'✕')+'</span>' : yesno(as.usedPqc, unreach))+'</td>'+
+      '<td>'+(proxied? '<span class="na">unknown</span>' : yesno(as.supportsPqc, unreach))+'</td>'+
+      '<td>'+(proxied? '<span class="na">unknown</span>' : yesno(as.cnsa2, unreach))+'</td>'+
+      '<td>'+grp+'</td>'+
+      '<td>'+esc(a.version|| (unreach?'':'–'))+'</td>'+
+      '<td class="iss" title="'+esc(c?c.issuer:'')+'">'+esc(c?c.issuer:'')+'</td>'+
+      '<td>'+netCell(r)+'</td>'+
+      '<td class="num">'+(r.priority? r.priority.toFixed(1):'–')+'</td></tr>';
+    if(open) h += '<tr class="detail"><td colspan="12">'+detail(r)+'</td></tr>';
+  });
+  if(!rows.length) h = '<tr><td colspan="12" class="empty">No sites match the current filters.</td></tr>';
+  $('tbody').innerHTML = h;
+  document.querySelectorAll('#tbl th').forEach(function(th){
+    var k=th.getAttribute('data-k'); th.querySelector('.arr') && th.querySelector('.arr').remove();
+    if(k===state.sort){ var s=document.createElement('span'); s.className='arr'; s.textContent=state.dir>0?'▲':'▼'; th.appendChild(s); }
+  });
+}
+var TRUST_NAMES = {'public':'Public CA','internal-pki':'Private (internal) CA','intercepted':'Intercepted by TLS inspection','untrusted':'Not trusted','unknown':'Unknown'};
+var PROBE_NAMES = {browser:'A · Browser-like', 'pq-only':'B · PQ-only offer', cnsa:'C · ML-KEM-1024 only (CNSA 2.0)', classical:'D · Classical only'};
+function detail(r){
+  var as=r.assessment, t=r.trust||{}, c=t.cert;
+  var pr = ['browser','pq-only','cnsa','classical'].filter(function(k){return r.probes && r.probes[k];}).map(function(k){
+    var p=r.probes[k];
+    return '<tr><td class="pn">'+esc(PROBE_NAMES[k])+'</td><td>'+(p.ok?'<span class="yes">✓ Connected</span>':'<span class="no">✕ '+esc(p.errorKind||'failed')+'</span>')+'</td>'+
+      '<td class="mono">'+esc(p.group||'')+(p.hrr?' <span class="tag">HRR'+(p.hrrGroup?' → '+esc(p.hrrGroup):'')+'</span>':'')+'</td><td>'+esc(p.version||'')+'</td>'+
+      '<td class="mono">'+esc(p.cipher||'')+'</td><td class="num">'+esc(p.durationMs)+' ms</td></tr>'+
+      (p.ok?'':'<tr><td></td><td colspan="5" class="na err">'+esc(p.error||'')+(p.alert&&(p.error||'').indexOf(p.alert)<0?' (alert: '+esc(p.alert)+')':'')+'</td></tr>');
+  }).join('');
+  var kv = '<dl class="kv">'+
+    '<dt>Trust</dt><dd>'+esc(TRUST_NAMES[t.status]||t.status||'unknown')+(t.detail?' – '+esc(t.detail):'')+'</dd>'+
+    (t.vendor?'<dt>Inspection</dt><dd>'+esc(t.vendor)+'</dd>':'')+
+    (c?'<dt>Subject</dt><dd>'+esc(c.subject)+'</dd><dt>Issuer</dt><dd>'+esc(c.issuer)+(c.issuerOrg&&c.issuerOrg!==c.issuer?' ('+esc(c.issuerOrg)+')':'')+'</dd>'+
+      (c.rootIssuer?'<dt>Root</dt><dd>'+esc(c.rootIssuer)+'</dd>':'')+
+      '<dt>Signature</dt><dd>'+esc(c.sigAlg)+(c.pqSig?' (post-quantum)':' (classical)')+'</dd><dt>Key</dt><dd>'+esc(c.keyType)+'</dd>'+
+      '<dt>Expires</dt><dd>'+esc(fmtDateLong(c.notAfter))+' ('+esc(c.daysLeft)+' days)</dd>':'')+
+    '<dt>Network</dt><dd>'+(r.internal?'Internal – '+esc(r.internalReason):'External')+'</dd>'+
+    '<dt>Seen in</dt><dd>'+esc((r.sources||[]).join(', '))+'</dd>'+
+    '<dt>Visits</dt><dd>'+r.visits+' in the last '+esc(M.lookbackDays)+' days; last '+esc(fmtDT(r.lastVisit))+'</dd>'+
+    '</dl>';
+  var notes = (as.notes||[]).map(function(n){return '<li>'+esc(n)+'</li>';}).join('');
+  return '<div class="dgrid"><div><h4>Handshakes</h4><table class="ptable"><thead><tr><th>Probe</th><th>Result</th><th>Group</th><th>TLS</th><th>Cipher</th><th class="num">Time</th></tr></thead><tbody>'+pr+'</tbody></table>'+
+    '<div class="hint"><b>What to do</b>'+esc(as.hint)+(notes?'<ul style="margin:6px 0 0;padding-left:18px">'+notes+'</ul>':'')+'</div></div>'+
+    '<div><h4>Certificate & network</h4>'+kv+'</div></div>';
+}
+function focusHost(host){
+  state.q=''; $('q').value=''; state.scope='all'; state.off={};
+  document.querySelectorAll('#scope button').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-v')==='all');});
+  renderChips();
+  var r = R.filter(function(x){return x.host===host;})[0]; if(!r) return;
+  state.open[r.host+':'+r.port]=true; render();
+  var el = document.querySelector('tr[data-id="'+CSS.escape(r.host+':'+r.port)+'"]');
+  if(el) el.scrollIntoView({behavior:'smooth',block:'center'});
+}
+function renderChips(){
+  $('vchips').innerHTML = VERDICTS.filter(function(v){return counts[v.k];}).map(function(v){
+    return '<button class="fchip'+(state.off[v.k]?' off':'')+'" data-v="'+v.k+'" aria-pressed="'+(!state.off[v.k])+'"><span class="ic '+v.cls+'" aria-hidden="true">'+v.icon+'</span>'+esc(v.label)+' <span class="n">'+counts[v.k]+'</span></button>';
+  }).join('');
+  $('vchips').querySelectorAll('button').forEach(function(b){ b.addEventListener('click',function(){
+    var k=b.getAttribute('data-v'); state.off[k]=!state.off[k]; renderChips(); render(); }); });
+}
+$('q').addEventListener('input',function(e){ state.q=e.target.value.trim(); render(); });
+document.querySelectorAll('#scope button').forEach(function(b){ b.addEventListener('click',function(){
+  state.scope=b.getAttribute('data-v'); document.querySelectorAll('#scope button').forEach(function(x){x.classList.toggle('on',x===b);}); render(); }); });
+document.querySelectorAll('#tbl th').forEach(function(th){ th.addEventListener('click',function(){
+  var k=th.getAttribute('data-k'); if(state.sort===k) state.dir=-state.dir; else { state.sort=k; state.dir=(k==='host'||k==='issuer'||k==='group'||k==='tls'||k==='net'||k==='verdict')?1:-1; } render(); }); });
+$('tbody').addEventListener('click',function(e){
+  var tr=e.target.closest('tr.row'); if(!tr) return; var id=tr.getAttribute('data-id'); state.open[id]=!state.open[id]; render(); });
+
+// ---------- CSV export (current filter) ----------
+$('csvBtn').addEventListener('click',function(){
+  var cols=['host','port','visits','last_visit','internal','verdict','used_pqc','pqc_compliant','cnsa2','key_exchange','tls_version','cipher','hello_retry','trust','inspection_vendor','cert_issuer','cert_signature','browsers','priority'];
+  function cell(v){ v=String(v==null?'':v); if(/^[=+\-@\t\r]/.test(v)) v="'"+v; return /[",\n]/.test(v)? '"'+v.replace(/"/g,'""')+'"' : v; }
+  var lines=[cols.join(',')];
+  filtered().forEach(function(r){ var a=r.probes&&r.probes.browser||{}, as=r.assessment, c=r.trust&&r.trust.cert||{};
+    lines.push([r.host,r.port,r.visits,r.lastVisit,r.internal?'yes':'no',as.verdict,as.usedPqc?'yes':'no',as.supportsPqc?'yes':'no',as.cnsa2?'yes':'no',
+      a.group||'',a.version||'',a.cipher||'',a.hrr?'yes':'no',r.trust.status,r.trust.vendor||'',c.issuer||'',c.sigAlg||'',(r.sources||[]).join('; '),r.priority].map(cell).join(','));
+  });
+  var blob=new Blob([lines.join('\n')],{type:'text/csv'}), a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download='pqc-checker-sites.csv'; document.body.appendChild(a); a.click(); a.remove();
+});
+
+// ---------- sources ----------
+(function(){
+  var src = M.sources||[];
+  if(!src.length){ $('sources').innerHTML='<div class="empty">No Chromium-based browser profiles were found.</div>'; return; }
+  var by = {}; R.forEach(function(r){ (r.sources||[]).forEach(function(s){ by[s]=by[s]||{n:0,pqc:0,bad:0}; by[s].n++; if(r.assessment.verdict==='pqc') by[s].pqc++; if(r.assessment.severity>=2) by[s].bad++; }); });
+  $('sources').innerHTML = '<div class="tablewrap"><table><thead><tr><th>Browser · profile</th><th class="num">Sites in window</th><th class="num">Evaluated</th><th class="num">PQC used</th><th class="num">Need attention</th></tr></thead><tbody>'+
+    src.map(function(s){ var b=by[s.label]||{n:0,pqc:0,bad:0};
+      return '<tr><td>'+esc(s.label)+(s.error?' <span class="tag" title="'+esc(s.error)+'">read error</span>':'')+'</td><td class="num">'+s.hosts+'</td><td class="num">'+b.n+'</td><td class="num">'+b.pqc+'</td><td class="num">'+b.bad+'</td></tr>'; }).join('')+
+    '</tbody></table></div>';
+})();
+
+// ---------- methodology ----------
+$('method').innerHTML = [
+  '<h3>What was tested</h3><p>For every site in your recent browser history, PQC Checker performed up to four TLS handshakes from this computer. No web page was requested and no cookies or credentials were sent; each connection closed right after the handshake.</p>',
+  '<ul><li><b>A · Browser-like:</b> offers X25519MLKEM768, X25519, P-256 and P-384 with the same key shares current Chrome and Edge send. The group the server picks is shown as <b>Key exchange</b> and drives <b>Used PQC</b>.</li>'+
+  '<li><b>B · PQ-only:</b> offers only hybrid post-quantum groups (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024). Success means the site is <b>PQC compliant</b>: it supports post-quantum key exchange when asked.</li>'+
+  '<li><b>C · CNSA 2.0:</b> offers only ML-KEM-1024-based groups.</li><li><b>D · Classical:</b> a baseline that shows whether the site works at all without post-quantum key shares.</li></ul>',
+  '<h3>Used vs. compliant</h3><p>Browsers do not record which key exchange they used, so "Used PQC" is measured now with a browser-equivalent handshake. It is what a current Chrome or Edge on this computer gets from that site today. A site can be compliant but not preferred if it supports a hybrid group yet picks a classical one by default.</p>',
+  '<h3>TLS inspection</h3><p>Every certificate was checked against a built-in list of public root CAs and against the trust store on this Mac. A public site whose certificate only chains to a CA installed on this Mac means a corporate TLS-inspection proxy answered. Those sites are marked <b>Inspected</b>: the result describes the proxy, not the site. To measure them, run PQC Checker on a network without inspection or ask for the proxy\'s server-side logs.</p>',
+  '<h3>Certificates</h3><p>This report evaluates key exchange, which protects traffic against "harvest now, decrypt later". Certificate signatures in the public WebPKI are still classical (RSA/ECDSA) everywhere today, so they are shown for information only.</p>',
+  '<h3>Policy</h3><p>Current policy: <b>'+esc(policyName)+'</b>. Standards: RFC 10024 (hybrid ML-KEM groups for TLS 1.3), NIST FIPS 203 (ML-KEM). CNSA 2.0 requires ML-KEM-1024.</p>',
+  '<h3>Privacy</h3><p>Only the <code>History</code> database of each Chromium-based browser profile was read, from a temporary copy that was deleted afterwards. Only hostnames, visit counts and dates are kept. Full URLs, page titles, cookies, passwords and other profile data were not read or stored. This report contains no username or computer name and stays on this computer.</p>'
+].join('');
+
+$('foot').innerHTML = esc(M.tool)+' '+esc(M.version)+' · '+esc(M.platform)+' · scan took '+esc(Math.round(M.durationSec))+' s · '+
+  esc(M.skippedLocal)+' local and '+esc(M.skippedExcluded)+' excluded hosts skipped';
+
+renderChips();
+render();
+})();
+</script>
+</body>
+</html>
