@@ -58,7 +58,7 @@ jobs:
 
       # Test builds for hands-on testing (e.g. on Windows) without cutting a
       # release: download them from the run's "Artifacts" section.
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: test-builds-${{ github.run_number }}
           path: dist/
