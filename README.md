@@ -126,6 +126,8 @@ Dependencies: `modernc.org/sqlite` (pure-Go SQLite) and
   LICENSE, writes `SHA256SUMS.txt`, and publishes a GitHub Release. You can also
   re-run it for an existing tag from the Actions tab ("Run workflow").
 - **Dependabot** checks Go modules and GitHub Actions weekly.
+  Before a release, refresh the bundled public root CAs by hand:
+  `go get golang.org/x/crypto/x509roots/fallback@latest && go mod tidy`.
 
 ## License
 
