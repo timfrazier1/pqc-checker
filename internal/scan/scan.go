@@ -30,9 +30,18 @@ type Result struct {
 	Trust          trust.Verdict                `json:"trust"`
 	Assessment     classify.Assessment          `json:"assessment"`
 	Priority       float64                      `json:"priority"`
-	// Skipped is set when the host wasn't probed because of -skip-internal.
-	Skipped bool `json:"skipped,omitempty"`
+	// Skipped is set when the host wasn't probed: SkipReason is
+	// SkipInternal (-skip-internal) or SkipExternal (-internal-only).
+	Skipped    bool   `json:"skipped,omitempty"`
+	SkipReason string `json:"skipReason,omitempty"`
+	SkipDetail string `json:"skipDetail,omitempty"`
 }
+
+// Skip reasons.
+const (
+	SkipInternal = "internal"
+	SkipExternal = "external"
+)
 
 // Options control a scan.
 type Options struct {
@@ -40,19 +49,26 @@ type Options struct {
 	// probes run. The zero value means: only the needed probes, no limits.
 	Pace pace.Profile
 	// Concurrency overrides Pace.Concurrency when > 0.
-	Concurrency     int
-	Timeout         time.Duration
-	Policy          string
-	InternalSuffix  []string
-	Dialer          probe.Dialer
-	Trust           *trust.Evaluator
-	Resolver        *net.Resolver
+	Concurrency    int
+	Timeout        time.Duration
+	Policy         string
+	InternalSuffix []string
+	Dialer         probe.Dialer
+	Trust          *trust.Evaluator
+	Resolver       *net.Resolver
+	// Lookup overrides Resolver for the internal-address check (tests).
+	Lookup          func(ctx context.Context, host string) ([]net.IPAddr, error)
 	Now             time.Time
 	Progress        func(done, total int, host string)
 	ResolveInternal bool
 	// SkipInternal leaves internal hosts (by name or, with ResolveInternal,
 	// by resolved address) unprobed and marks them Skipped.
 	SkipInternal bool
+	// InternalOnly probes only internal hosts and marks the rest Skipped.
+	// The caller must also pass a probe.GuardDialer as Dialer: that is what
+	// guarantees no connection to a public address, even for a host that
+	// is named like an internal one but resolves to a public address.
+	InternalOnly bool
 }
 
 // Run scans hosts concurrently and returns results in input order.
@@ -70,6 +86,9 @@ func Run(ctx context.Context, hosts []history.Host, o Options) []Result {
 	}
 	if o.Resolver == nil {
 		o.Resolver = net.DefaultResolver
+	}
+	if o.Lookup == nil {
+		o.Lookup = o.Resolver.LookupIPAddr
 	}
 	if o.Now.IsZero() {
 		o.Now = time.Now()
@@ -192,7 +211,7 @@ func one(ctx context.Context, h history.Host, o Options, lim *pace.Limiter) Resu
 	r.Internal, r.InternalReason = classify.InternalByName(h.Host, o.InternalSuffix)
 	if !r.Internal && o.ResolveInternal {
 		rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		addrs, err := o.Resolver.LookupIPAddr(rctx, h.Host)
+		addrs, err := o.Lookup(rctx, h.Host)
 		cancel()
 		if err == nil {
 			ips := make([]net.IP, 0, len(addrs))
@@ -202,11 +221,17 @@ func one(ctx context.Context, h history.Host, o Options, lim *pace.Limiter) Resu
 			r.Internal, r.InternalReason = classify.InternalByAddrs(ips)
 		}
 	}
-	if o.SkipInternal && r.Internal {
-		r.Skipped = true
+	skip := func(reason, detail, hint string) Result {
+		r.Skipped, r.SkipReason, r.SkipDetail = true, reason, detail
 		r.Trust.Status = trust.Unknown
-		r.Assessment = classify.NotTestedAssessment("Internal site skipped (-skip-internal).")
+		r.Assessment = classify.NotTestedAssessment(hint)
 		return r
+	}
+	if o.SkipInternal && r.Internal {
+		return skip(SkipInternal, "", "Internal site skipped (-skip-internal).")
+	}
+	if o.InternalOnly && !r.Internal {
+		return skip(SkipExternal, "", "External site not contacted (-internal-only).")
 	}
 
 	run := func(k probe.Kind) probe.Result {
@@ -217,6 +242,12 @@ func one(ctx context.Context, h history.Host, o Options, lim *pace.Limiter) Resu
 	}
 	cnsaPolicy := o.Policy == classify.PolicyCNSA2
 	a := run(probe.KindBrowser)
+	if a.ErrorKind == "blocked" {
+		// Named like an internal site, but the guard dialer found a public
+		// address and refused to connect.
+		r.Probes = map[probe.Kind]*probe.Result{}
+		return skip(SkipExternal, a.Error, "Not contacted: the name looks internal but it resolves to a public address (-internal-only).")
+	}
 	switch a.ErrorKind {
 	case "dns", "proxy":
 		// Nothing else can succeed.

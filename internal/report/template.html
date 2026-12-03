@@ -304,7 +304,7 @@ $('meta').innerHTML = [
   'Policy: '+esc(policyName),
   'Network: '+esc(trunc(M.proxy,70)),
   (split?'Scanned from: ':'OS: ')+esc(osName(M.platform))
-]).concat(M.paceName ? ['<span title="'+esc(M.pace)+'">Pace: '+esc(M.paceName)+'</span>'] : []).concat((M.internalSuffixes||[]).length ? ['Internal domains: '+esc(trunc(M.internalSuffixes.join(', '),60))] : []).map(function(s){return '<span class="chip">'+s+'</span>';}).join('');
+]).concat(M.paceName ? ['<span title="'+esc(M.pace)+'">Pace: '+esc(M.paceName)+'</span>'] : []).concat(M.internalOnly ? ['<b>Internal only</b>'] : []).concat((M.internalSuffixes||[]).length ? ['Internal domains: '+esc(trunc(M.internalSuffixes.join(', '),60))] : []).map(function(s){return '<span class="chip">'+s+'</span>';}).join('');
 
 if(!N){
   var nr = (M.sources||[]).filter(function(x){return x.error;}).map(function(x){return x.label;});
@@ -318,6 +318,9 @@ if(!N){
   if(counts['unreachable']) sm.push(counts['unreachable']+' could not be reached.');
   if(counts['not-tested']) sm.push(counts['not-tested']+' were not tested.');
   if(M.skippedInternal) sm.push(M.skippedInternal+' internal site'+(M.skippedInternal>1?'s were':' was')+' skipped (-skip-internal).');
+  if(M.internalOnly) sm.push('Internal-only scan: '+(M.skippedExternal||0)+' external site'+(M.skippedExternal===1?' was':'s were')+' not contacted.');
+  var nip = M.namedInternalPublic||[];
+  if(nip.length) sm.push(nip.length+' site'+(nip.length>1?'s look':' looks')+' internal by name but resolved to a public address, so '+(nip.length>1?'they were':'it was')+' not contacted: '+nip.slice(0,5).join(', ')+(nip.length>5?' and '+(nip.length-5)+' more':'')+'.');
   var notRead = (M.sources||[]).filter(function(x){return x.error;});
   if(notRead.length) sm.push('Not included: '+notRead.map(function(x){return x.label+(x.denied?' (blocked by '+(String(M.platform).indexOf('darwin')===0?'macOS privacy protection':'the OS')+')':'');}).join(', ')+' – see "Browsers and profiles read".');
   if(M.inputText) sm.push(N+' sites from the host list were evaluated.');
@@ -572,6 +575,8 @@ $('method').innerHTML = [
   '<li><b>B · PQ-only:</b> offers only hybrid post-quantum groups (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024). Success means the site is <b>PQC compliant</b>: it supports post-quantum key exchange when asked.</li>'+
   '<li><b>C · CNSA 2.0:</b> offers only ML-KEM-1024-based groups.</li><li><b>D · Classical:</b> a baseline that shows whether the site works at all without post-quantum key shares.</li></ul>',
   '<h3>Used vs. compliant</h3><p>Browsers do not record which key exchange they used, so "Used PQC" is measured now with a browser-equivalent handshake. It is what a current Chrome or Edge on this computer gets from that site today. A site can be compliant but not preferred if it supports a hybrid group yet picks a classical one by default.</p>',
+  '<h3>Internal vs. external</h3><p>A site is <b>internal</b> if its name is a private IP address or a single label (<code>wiki</code>), ends in a built-in private suffix (<code>.corp</code>, <code>.local</code>, <code>.internal</code>, <code>.intranet</code>, <code>.lan</code>, <code>.home.arpa</code>, <code>.localdomain</code>, <code>.private</code>), ends in a suffix from <code>-internal-suffix</code> or this computer\'s DNS search list, or, unless <code>-no-resolve</code> was used, resolves <i>only</i> to private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7). Everything else is external.'+
+  (M.internalOnly ? ' This was an <b>internal-only</b> scan: connections were made directly (no proxy) and only to private addresses. Each address was checked when connecting, so a site that looks internal by name but resolves to a public address was not contacted.' : '')+'</p>',
   '<h3>TLS inspection</h3><p>Every certificate was checked against a built-in list of public root CAs and against this computer\'s own trust store. A public site whose certificate only chains to a CA installed on this computer means a corporate TLS-inspection proxy answered. Those sites are marked <b>Inspected</b>: the result describes the proxy, not the site. To measure them, run PQC Checker on a network without inspection or ask for the proxy\'s server-side logs.</p>',
   '<h3>Certificates</h3><p>This report evaluates key exchange, which protects traffic against "harvest now, decrypt later". Certificate signatures in the public WebPKI are still classical (RSA/ECDSA) everywhere today, so they are shown for information only.</p>',
   '<h3>Policy</h3><p>Current policy: <b>'+esc(policyName)+'</b>. Standards: RFC 10024 (hybrid ML-KEM groups for TLS 1.3), NIST FIPS 203 (ML-KEM). CNSA 2.0 requires ML-KEM-1024.</p>',
@@ -580,7 +585,7 @@ $('method').innerHTML = [
 ].join('');
 
 $('foot').innerHTML = esc(M.tool)+' '+esc(M.version)+' · '+esc(M.platform)+(M.paceName?' · pace '+esc(M.paceName):'')+' · scan took '+esc(Math.round(M.durationSec))+' s · '+
-  esc(M.skippedLocal)+' local and '+esc(M.skippedExcluded)+' excluded hosts skipped'+(M.skippedInternal?' · '+esc(M.skippedInternal)+' internal skipped':'');
+  esc(M.skippedLocal)+' local and '+esc(M.skippedExcluded)+' excluded hosts skipped'+(M.skippedInternal?' · '+esc(M.skippedInternal)+' internal skipped':'')+(M.internalOnly?' · internal only, '+esc(M.skippedExternal||0)+' external not contacted':'');
 
 renderChips();
 render();

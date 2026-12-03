@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -69,6 +70,7 @@ type scanOptions struct {
 	timeout      time.Duration
 	noResolve    bool
 	skipInternal bool
+	internalOnly bool
 }
 
 // outputOptions control the report.
@@ -98,6 +100,7 @@ func addScanFlags(fs *flag.FlagSet, o *scanOptions) {
 	fs.DurationVar(&o.timeout, "timeout", 8*time.Second, "per-handshake timeout")
 	fs.BoolVar(&o.noResolve, "no-resolve", false, "don't use DNS to tag internal hosts")
 	fs.BoolVar(&o.skipInternal, "skip-internal", false, "don't test internal sites (useful when testing from outside the company network)")
+	fs.BoolVar(&o.internalOnly, "internal-only", false, "test only internal sites; never connect to a public address (connects directly, no proxy)")
 }
 
 func addOutputFlags(fs *flag.FlagSet, o *outputOptions) {
@@ -205,6 +208,18 @@ func resolvePace(o scanOptions) (pace.Profile, bool) {
 	if o.concurrency < 0 || o.concurrency > 64 {
 		fmt.Fprintln(os.Stderr, "error: -concurrency must be between 1 and 64")
 		return pace.Profile{}, false
+	}
+	if o.internalOnly && o.skipInternal {
+		fmt.Fprintln(os.Stderr, "error: -internal-only and -skip-internal can't be used together")
+		return pace.Profile{}, false
+	}
+	if o.internalOnly {
+		switch strings.ToLower(strings.TrimSpace(o.proxy)) {
+		case "", "auto", "none", "direct", "off":
+		default:
+			fmt.Fprintln(os.Stderr, "error: -internal-only connects directly so it can check every destination address; it can't be combined with -proxy")
+			return pace.Profile{}, false
+		}
 	}
 	if o.rate < 0 || o.rate > 1000 {
 		fmt.Fprintln(os.Stderr, "error: -rate must be between 0.1 and 1000")
@@ -437,18 +452,32 @@ func printDryRun(in string, f *hostlist.File, hosts []history.Host, suffixes []s
 		fmt.Printf("Collected: %s on %s, last %d days\n", f.CollectedAt.Local().Format("2 Jan 2006 15:04"), osName(f.Platform), f.LookbackDays)
 	}
 	var names []string
-	skipped := 0
+	skipped, skippedExt, toResolve := 0, 0, 0
+	if so.internalOnly {
+		fmt.Println("Internal only: connects directly (no proxy) and only to private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7).")
+	}
 	fmt.Printf("\n  %-50s %7s  %s\n", "SITE", "VISITS", "NOTE")
 	for _, h := range hosts {
 		note := ""
-		if isInternal, why := classify.InternalByName(h.Host, suffixes); isInternal {
+		test := true
+		isInternal, why := classify.InternalByName(h.Host, suffixes)
+		switch {
+		case isInternal && so.skipInternal:
+			note, test = "skipped: internal", false
+			skipped++
+		case isInternal:
 			note = "internal (" + why + ")"
-			if so.skipInternal {
-				note = "skipped: internal"
-				skipped++
+			if so.internalOnly {
+				note += "; contacted only if every address is private"
 			}
+		case so.internalOnly && so.noResolve:
+			note, test = "skipped: external", false
+			skippedExt++
+		case so.internalOnly:
+			note, test = "DNS check: tested only if every address is private", false
+			toResolve++
 		}
-		if note != "skipped: internal" {
+		if test {
 			names = append(names, h.Host)
 		}
 		hp := h.Host
@@ -462,15 +491,24 @@ func printDryRun(in string, f *hostlist.File, hosts []history.Host, suffixes []s
 		fmt.Printf("  %-50s %7s  %s\n", trunc(hp, 50), visits, note)
 	}
 	fmt.Printf("\n%s would be tested", plural(len(names), "site"))
+	if toResolve > 0 {
+		fmt.Printf(", plus any of %d more that resolve only to private addresses", toResolve)
+	}
 	if skipped > 0 {
 		fmt.Printf(" (%d internal skipped)", skipped)
+	}
+	if skippedExt > 0 {
+		fmt.Printf(" (%d external skipped)", skippedExt)
 	}
 	if f.SkippedExcl > 0 {
 		fmt.Printf(" (%d excluded)", f.SkippedExcl)
 	}
 	fmt.Println(".")
 	fmt.Println("Pace:", p.Describe())
-	if !so.noResolve && !so.skipInternal {
+	switch {
+	case so.internalOnly && !so.noResolve:
+		fmt.Println("Also: one DNS lookup per site to find internal sites with ordinary-looking names (-no-resolve: test only sites that are internal by name).")
+	case !so.noResolve && !so.skipInternal:
 		fmt.Println("Also: one DNS lookup per site to tag internal sites (-no-resolve to skip).")
 	}
 	if top := pace.TopDomains(names, 5); len(top) > 0 {
@@ -616,10 +654,23 @@ func metaFromFile(f *hostlist.File, start time.Time) report.Meta {
 // fields of meta. Skipped internal hosts are removed and counted.
 func scanHosts(ctx context.Context, hosts []history.Host, suffixes []string, so scanOptions, p pace.Profile, meta *report.Meta) ([]scan.Result, int) {
 	meta.Policy, meta.PaceName, meta.Pace = so.policy, p.Name, p.Describe()
-	pc, err := probe.DetectProxy(so.proxy)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		return nil, 2
+	meta.InternalOnly = so.internalOnly
+	var pc probe.ProxyConfig
+	var dialer probe.Dialer
+	if so.internalOnly {
+		// Direct connections only: through a proxy we couldn't see or
+		// check where a connection really goes.
+		pc = probe.ProxyConfig{Display: "direct, internal addresses only (-internal-only)"}
+		nd := &net.Dialer{Timeout: so.timeout}
+		dialer = probe.GuardDialer{Allowed: classify.IsInternalIP, Dial: nd.DialContext}
+	} else {
+		var err error
+		pc, err = probe.DetectProxy(so.proxy)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return nil, 2
+		}
+		dialer = pc.NewDialer(so.timeout)
 	}
 	meta.Proxy = pc.Display
 	if len(hosts) == 0 {
@@ -630,6 +681,9 @@ func scanHosts(ctx context.Context, hosts []history.Host, suffixes []string, so 
 		names[i] = h.Host
 	}
 	fmt.Printf("Pace: %s\n", p.Describe())
+	if so.internalOnly {
+		fmt.Println("Internal only: no proxy; connects only to private addresses, checked for every connection.")
+	}
 	fmt.Printf("Testing TLS key exchange for %d sites (network: %s), %s…\n", len(hosts), pc.Display, pace.FormatEstimate(p.Estimate(names)))
 	start := time.Now()
 	results := scan.Run(ctx, hosts, scan.Options{
@@ -637,11 +691,12 @@ func scanHosts(ctx context.Context, hosts []history.Host, suffixes []string, so 
 		Timeout:         so.timeout,
 		Policy:          so.policy,
 		InternalSuffix:  suffixes,
-		Dialer:          pc.NewDialer(so.timeout),
+		Dialer:          dialer,
 		Trust:           trust.New(),
 		Now:             meta.GeneratedAt,
 		ResolveInternal: !so.noResolve,
 		SkipInternal:    so.skipInternal,
+		InternalOnly:    so.internalOnly,
 		Progress: func(done, total int, host string) {
 			fmt.Printf("\r  %3d/%d  %5s  %-52s", done, total, elapsed(time.Since(start)), trunc(host, 52))
 		},
@@ -651,15 +706,39 @@ func scanHosts(ctx context.Context, hosts []history.Host, suffixes []string, so 
 		fmt.Println("Interrupted - writing a partial report.")
 	}
 	kept := results[:0]
+	var publicNamedInternal []string
 	for _, r := range results {
-		if r.Skipped {
-			meta.SkippedInternal++
+		if !r.Skipped {
+			kept = append(kept, r)
 			continue
 		}
-		kept = append(kept, r)
+		switch r.SkipReason {
+		case scan.SkipInternal:
+			meta.SkippedInternal++
+		case scan.SkipExternal:
+			meta.SkippedExternal++
+			if r.SkipDetail != "" {
+				publicNamedInternal = append(publicNamedInternal, r.Host)
+			}
+		}
 	}
+	meta.NamedInternalPublic = publicNamedInternal
 	if meta.SkippedInternal > 0 {
 		fmt.Printf("Skipped %s (-skip-internal).\n", plural(meta.SkippedInternal, "internal site"))
+	}
+	if meta.SkippedExternal > 0 {
+		fmt.Printf("Not contacted: %s (-internal-only).\n", plural(meta.SkippedExternal, "external site"))
+	}
+	if n := len(publicNamedInternal); n > 0 {
+		show := publicNamedInternal
+		if n > 5 {
+			show = show[:5]
+		}
+		fmt.Printf("  %s looked internal by name but resolved to a public address, so not contacted: %s", plural(n, "site"), strings.Join(show, ", "))
+		if n > 5 {
+			fmt.Printf(", and %d more", n-5)
+		}
+		fmt.Println(". Check -internal-suffix and this computer's DNS suffixes.")
 	}
 	return kept, 0
 }

@@ -79,7 +79,9 @@ which sites will be contacted before anything connects:
 - **`scan`** reads only the host list. It can run on the same computer or
   another one, such as a lab box or a network without TLS inspection (which
   also avoids *Inspected* results). From outside the company network, add
-  `-skip-internal`. The report shows when and on which OS each step ran.
+  `-skip-internal`. To test only your own internal apps without touching any
+  outside site, add `-internal-only`. The report shows when and on which OS
+  each step ran.
 - **The one-step run still works** (`./pqc-checker`, or double-click on
   Windows) and also uses the gentle pace by default.
 
@@ -128,6 +130,7 @@ certificate once releases are signed).
 | `-concurrency N`, `-rate R`, `-full-probes` | from `-pace` | override one part of the pace |
 | `-timeout D` | 8s | per-handshake timeout |
 | `-skip-internal` | | don't test internal sites |
+| `-internal-only` | | test only internal sites; never connect to a public address (see below) |
 
 ## macOS privacy prompts ("would like to access data from other apps")
 
@@ -185,10 +188,58 @@ or a notification pointing to System Settings.
   through the same proxy the browser would use (including `DIRECT`). If the PAC
   can't be loaded, the static proxy and bypass list apply.
 - **Linux:** `$HTTPS_PROXY` / `$NO_PROXY`, or `-proxy`.
-- **Internal sites** are private IPs, single-label names, built-in private
-  suffixes (`.corp`, `.local`, …), `-internal-suffix`, and (unless
-  `-auto-internal=false`) this computer's DNS search suffixes, e.g. the
-  domain a corporate laptop is joined to.
+### Internal vs. external
+
+A site is **internal** if any of these is true, checked in this order:
+
+1. Its name is a private IP address (10/8, 172.16/12, 192.168/16, 100.64/10
+   CGNAT as used by Zscaler ZPA and Tailscale, fc00::/7) or a single label
+   such as `wiki`.
+2. Its name ends in a built-in private suffix: `.corp`, `.local`, `.internal`,
+   `.intranet`, `.lan`, `.home.arpa`, `.localdomain`, `.private`.
+3. Its name ends in a suffix from `-internal-suffix`, or in one of this
+   computer's DNS search suffixes (unless `-auto-internal=false`). A
+   `collect` file carries the collecting computer's suffixes, so `scan`
+   classifies sites the same way on another machine.
+4. Unless `-no-resolve` is given, its name resolves **only** to private
+   addresses. This catches split-DNS apps like `jira.acme.com` → `10.1.2.3`. A
+   name with any public address is external.
+
+Everything else is external. Rules 1–3 need no network. Rule 4 is one DNS
+query per site to your resolver; nothing connects to the site for it.
+
+**Watch out:** a DNS search suffix such as `acme.com` makes *every*
+`*.acme.com` site internal by name, including a public website like
+`www.acme.com`. In normal scans that only affects the label. With
+`-internal-only` such sites aren't contacted (see below), and the console and
+report list them so you can tighten `-internal-suffix` or use
+`-auto-internal=false`.
+
+### `-internal-only`
+
+Tests only internal sites and never opens a connection to a public address:
+
+- External sites (by rules 1–4) are skipped. They are counted as "not
+  contacted" and left out of the results.
+- Connections are always **direct**. Through a proxy the tool couldn't see
+  where a connection really goes, so `-internal-only` can't be combined with
+  `-proxy`, and it ignores the system proxy.
+- **Every connection is checked at connect time.** The tool resolves the
+  name itself, refuses it if *any* address is public, and then connects to
+  the checked IP address. A site that looks internal by name but resolves to
+  a public address is therefore never contacted, and a DNS answer can't
+  change between the check and the connection.
+- DNS: with the default settings, every site in the list is resolved once,
+  through your resolver, to find split-DNS internal sites. Add `-no-resolve`
+  to test only sites that are internal by name. Those are still resolved
+  right before connecting, which is needed to connect at all.
+- Works with the one-step run and with `scan`, and `scan -dry-run` shows
+  which sites would be tested.
+
+CI checks this with `strace`. An internal-only scan of public IP addresses and
+public names, one of them made to look internal with `-internal-suffix`, must
+open no connection to a public address. The only other connections allowed
+are DNS queries.
 
 ## How sites are tested
 

@@ -64,6 +64,12 @@ type Meta struct {
 	CollectedOn     string    `json:"collectedOn,omitempty"`
 	InputText       bool      `json:"inputText,omitempty"` // scan input was a plain-text host list
 	SkippedInternal int       `json:"skippedInternal,omitempty"`
+	// InternalOnly: only internal sites were contacted (-internal-only).
+	InternalOnly    bool `json:"internalOnly,omitempty"`
+	SkippedExternal int  `json:"skippedExternal,omitempty"`
+	// NamedInternalPublic lists sites that look internal by name but
+	// resolved to a public address, so -internal-only didn't contact them.
+	NamedInternalPublic []string `json:"namedInternalPublic,omitempty"`
 }
 
 // Data is the full report payload (also the JSON output).

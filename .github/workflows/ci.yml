@@ -43,7 +43,8 @@ jobs:
 
       # strace lets the tests trace the real binary: collect must open no
       # sockets, scan must not touch the home folder, collect must open no
-      # profile file other than History.
+      # profile file other than History, and an -internal-only scan must not
+      # connect to any public address.
       - name: Install strace
         run: sudo apt-get update -qq && sudo apt-get install -y -qq strace
 
@@ -54,7 +55,7 @@ jobs:
         run: |
           go test -count=1 -v -run 'TestTrace' ./cmd/pqc-checker | tee trace.txt
           if grep -q -- '--- SKIP' trace.txt; then echo "trace tests were skipped"; exit 1; fi
-          test "$(grep -c -- '--- PASS: TestTrace' trace.txt)" -eq 3
+          test "$(grep -c -- '--- PASS: TestTrace' trace.txt)" -eq 4
 
       - name: Check for known vulnerabilities
         run: |

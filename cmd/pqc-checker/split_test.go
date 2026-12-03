@@ -150,9 +150,19 @@ func TestScanDryRunAndFlagErrors(t *testing.T) {
 		{"scan", "-in", list, "-concurrency", "99"}, // out of range
 		{"scan", "-in", list, "extra"},              // stray argument
 		{"-pace", "turbo"},                          // one-step run validates too
+		{"scan", "-in", list, "-internal-only", "-skip-internal"},
+		{"scan", "-in", list, "-internal-only", "-proxy", "http://proxy.example:8080"},
 	} {
 		if code := run(args); code != 2 {
 			t.Errorf("%v: exit code %d, want 2", args, code)
+		}
+	}
+	for _, args := range [][]string{
+		{"scan", "-in", list, "-dry-run", "-internal-only"},
+		{"scan", "-in", list, "-dry-run", "-internal-only", "-no-resolve", "-proxy", "none"},
+	} {
+		if code := run(args); code != 0 {
+			t.Errorf("%v: exit code %d", args, code)
 		}
 	}
 	if code := run([]string{"scan", "-in", filepath.Join(t.TempDir(), "missing.json")}); code != 1 {
@@ -273,4 +283,49 @@ func TestTraceCollectOpensOnlyHistory(t *testing.T) {
 	if !sawHistory {
 		t.Errorf("trace doesn't show History being opened")
 	}
+}
+
+func TestTraceInternalOnlyNeverConnectsToPublicAddresses(t *testing.T) {
+	bin := buildBinary(t)
+	home := t.TempDir()
+	work := t.TempDir()
+	list := filepath.Join(work, "hosts.txt")
+	// Public IP literals, public names, and a public name that the
+	// -internal-suffix below makes look internal.
+	if err := os.WriteFile(list, []byte("8.8.8.8\n1.1.1.1:443\nwww.example.com\nwww.github.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]string{{"-no-resolve"}, {}} {
+		args := append([]string{"scan", "-in", list, "-out", filepath.Join(work, "r"), "-open=false", "-timeout", "3s",
+			"-internal-only", "-internal-suffix", "github.com"}, extra...)
+		log := traced(t, bin, home, "connect", args...)
+		for _, line := range strings.Split(log, "\n") {
+			if !strings.Contains(line, "connect(") || !strings.Contains(line, "AF_INET") {
+				continue
+			}
+			ip := between(line, `inet_addr("`, `"`)
+			if ip == "" {
+				ip = between(line, `inet_pton(AF_INET6, "`, `"`)
+			}
+			port := between(line, "htons(", ")")
+			if port == "53" {
+				continue // DNS queries to the resolver are not connections to the sites
+			}
+			if p := net.ParseIP(ip); p == nil || !(p.IsPrivate() || p.IsLoopback()) {
+				t.Errorf("internal-only scan %v connected to a public address: %s", extra, line)
+			}
+		}
+	}
+}
+
+func between(s, a, b string) string {
+	i := strings.Index(s, a)
+	if i < 0 {
+		return ""
+	}
+	s = s[i+len(a):]
+	if j := strings.Index(s, b); j >= 0 {
+		return s[:j]
+	}
+	return ""
 }

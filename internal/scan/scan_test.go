@@ -370,3 +370,86 @@ func TestSkipInternalAndInterrupted(t *testing.T) {
 		t.Errorf("not-started result lost its history data")
 	}
 }
+
+func TestInternalOnly(t *testing.T) {
+	ca := newCA(t, "ACME Issuing CA")
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.cert)
+	s := startServer(t, &tls.Config{Certificates: []tls.Certificate{ca.leaf(t, "wiki.corp")}, CurvePreferences: []tls.CurveID{tls.X25519}}, 0)
+	addr := s.ln.Addr().(*net.TCPAddr)
+
+	lookup := func(_ context.Context, host string) ([]net.IPAddr, error) {
+		m := map[string]string{
+			"wiki.corp":       "127.0.0.1",    // internal by name
+			"jira.acme.com":   "127.0.0.1",    // ordinary name, private address (split DNS)
+			"www.acme.com":    "203.0.113.10", // internal by -internal-suffix, but public
+			"www.example.com": "93.184.215.14",
+		}
+		if ip, ok := m[host]; ok {
+			return []net.IPAddr{{IP: net.ParseIP(ip)}}, nil
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	var dials []string
+	var mu sync.Mutex
+	nd := &net.Dialer{}
+	guard := probe.GuardDialer{
+		Allowed: classify.IsInternalIP,
+		Lookup:  lookup,
+		Dial: func(ctx context.Context, network, a string) (net.Conn, error) {
+			mu.Lock()
+			dials = append(dials, a)
+			mu.Unlock()
+			return nd.DialContext(ctx, network, addr.String()) // every allowed dial goes to the test server
+		},
+	}
+	hosts := []history.Host{{Host: "wiki.corp", Port: 443}, {Host: "jira.acme.com", Port: 443}, {Host: "www.acme.com", Port: 443}, {Host: "www.example.com", Port: 443}, {Host: "8.8.8.8", Port: 443}}
+
+	for _, resolve := range []bool{true, false} {
+		dials = nil
+		res := Run(context.Background(), hosts, Options{
+			InternalOnly: true, ResolveInternal: resolve, Lookup: lookup, InternalSuffix: []string{"acme.com"},
+			Timeout: 3 * time.Second, Dialer: guard, Trust: &trust.Evaluator{Public: x509.NewCertPool(), System: pool, Now: time.Now},
+		})
+		got := map[string]Result{}
+		for _, r := range res {
+			got[r.Host] = r
+		}
+		if r := got["wiki.corp"]; r.Skipped || r.Assessment.Verdict != classify.Classical {
+			t.Errorf("resolve=%v wiki.corp: skipped=%v verdict=%s", resolve, r.Skipped, r.Assessment.Verdict)
+		}
+		// jira.acme.com is internal by -internal-suffix either way and resolves privately.
+		if r := got["jira.acme.com"]; r.Skipped {
+			t.Errorf("resolve=%v jira.acme.com skipped", resolve)
+		}
+		if r := got["www.acme.com"]; !r.Skipped || r.SkipReason != SkipExternal || r.SkipDetail == "" || len(r.Probes) != 0 {
+			t.Errorf("resolve=%v www.acme.com (public behind an internal suffix) = %+v", resolve, r)
+		}
+		for _, h := range []string{"www.example.com", "8.8.8.8"} {
+			if r := got[h]; !r.Skipped || r.SkipReason != SkipExternal {
+				t.Errorf("resolve=%v %s not skipped: %+v", resolve, h, r)
+			}
+		}
+		for _, d := range dials {
+			host, _, _ := net.SplitHostPort(d)
+			if ip := net.ParseIP(host); ip == nil || !classify.IsInternalIP(ip) {
+				t.Errorf("resolve=%v: dialed non-internal %s", resolve, d)
+			}
+		}
+	}
+
+	// Without a suffix, an ordinary name is internal only via DNS.
+	res := Run(context.Background(), []history.Host{{Host: "jira.acme.com", Port: 443}}, Options{
+		InternalOnly: true, ResolveInternal: false, Lookup: lookup, Timeout: time.Second, Dialer: guard, Trust: trust.New(),
+	})
+	if !res[0].Skipped {
+		t.Error("with -no-resolve, a site that's only internal by address must be skipped")
+	}
+	res = Run(context.Background(), []history.Host{{Host: "jira.acme.com", Port: 443}}, Options{
+		InternalOnly: true, ResolveInternal: true, Lookup: lookup, Timeout: 3 * time.Second, Dialer: guard,
+		Trust: &trust.Evaluator{Public: x509.NewCertPool(), System: pool, Now: time.Now},
+	})
+	if res[0].Skipped || !res[0].Internal || res[0].InternalReason != "resolves to a private address" {
+		t.Errorf("split-DNS internal site = %+v", res[0])
+	}
+}
