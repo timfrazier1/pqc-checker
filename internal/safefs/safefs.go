@@ -148,3 +148,12 @@ func sanitize(s string) string {
 	}
 	return b.String()
 }
+
+// Redact replaces the user's home directory in s with "~" so that error
+// messages written to reports never contain the username.
+func Redact(s string) string {
+	if AllowedRoot == "" || AllowedRoot == "/" {
+		return s
+	}
+	return strings.ReplaceAll(s, AllowedRoot, "~")
+}

@@ -11,7 +11,8 @@ Checks the sites in your browser history for **post-quantum TLS key exchange**
   and a "fix these first" list with remediation hints
 
 v1 supports **macOS** and **Chromium-based browsers**: Chrome (Stable/Beta/Dev/Canary),
-Edge (Stable/Beta/Dev), Brave, Arc, Vivaldi, Opera / Opera GX, Chromium.
+Edge (Stable/Beta/Dev), Brave, Arc, Vivaldi, Opera / Opera GX, Chromium, and
+**Island Enterprise Browser** (`~/Library/Application Support/Island`).
 
 ## Run it (no admin needed)
 
@@ -42,6 +43,25 @@ Use `pqc-checker-macos-amd64` on Intel Macs.
 | `-list-sources` | | show exactly which files would be read, then exit (reads nothing) |
 | `-no-probe` | | list hosts only, no network connections |
 | `-concurrency N`, `-timeout D` | 16, 8s | probing speed |
+
+## macOS privacy prompts ("would like to access data from other apps")
+
+PQC Checker reads only each browser's `History` file, but macOS privacy protection
+(TCC) doesn't grant access per file. It decides per **app and folder**, and for a
+command-line tool it charges the access to the **terminal app** you ran it from
+(Terminal, iTerm, ...). Some browsers' folders, especially managed enterprise browsers
+such as Island, can be covered by this protection. In that case macOS may show a prompt
+or a notification pointing to System Settings.
+
+- If you get a prompt, click **Allow** and run PQC Checker again.
+- If access is still blocked, the console and the report's **Browsers and profiles
+  read** section say *"access blocked by macOS privacy protection"* for that browser,
+  and every other browser is still checked. To include it, go to **System Settings →
+  Privacy & Security → Full Disk Access**, turn on your terminal app, run again, then
+  turn it off. On a company-managed Mac this setting may be locked by IT.
+- Or skip that browser, e.g. `-browsers chrome`.
+
+`-list-sources` shows which browsers can and can't be read, without reading anything.
 
 ## Least privilege, by design
 

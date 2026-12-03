@@ -300,13 +300,16 @@ $('meta').innerHTML = [
 ].map(function(s){return '<span class="chip">'+s+'</span>';}).join('');
 
 if(!N){
-  $('headline').innerHTML = '<b>No sites to evaluate.</b><span class="small">No https/http history was found in the last '+esc(M.lookbackDays)+' days for the browsers checked.</span>';
+  var nr = (M.sources||[]).filter(function(x){return x.error;}).map(function(x){return x.label;});
+  $('headline').innerHTML = '<b>No sites to evaluate.</b><span class="small">No https/http history was found in the last '+esc(M.lookbackDays)+' days for the browsers checked.'+(nr.length?' Could not read: '+esc(nr.join(', '))+'.':'')+'</span>';
 } else {
   var hl = '<b>'+used+' of '+measured+'</b> sites measured directly negotiated post-quantum key exchange'+
     ' ('+pct(used,measured)+'%). <b>'+needAttention+'</b> need attention.';
   var sm = [];
   if(counts['inspected']) sm.push(counts['inspected']+' site'+(counts['inspected']>1?'s were':' was')+' answered by a TLS inspection proxy, so the real site could not be measured from this network.');
   if(counts['unreachable']) sm.push(counts['unreachable']+' could not be reached.');
+  var notRead = (M.sources||[]).filter(function(x){return x.error;});
+  if(notRead.length) sm.push('Not included: '+notRead.map(function(x){return x.label+(x.denied?' (blocked by '+(String(M.platform).indexOf('darwin')===0?'macOS privacy protection':'the OS')+')':'');}).join(', ')+' – see "Browsers and profiles read".');
   sm.push(N+' of '+M.totalUnique+' unique sites in your history were evaluated'+(M.truncated? ' (limited to the top '+M.topN+')':'')+'.');
   $('headline').innerHTML = hl + '<span class="small">'+esc(sm.join(' '))+'</span>';
 }
@@ -545,7 +548,7 @@ $('csvBtn').addEventListener('click',function(){
   var by = {}; R.forEach(function(r){ (r.sources||[]).forEach(function(s){ by[s]=by[s]||{n:0,pqc:0,bad:0}; by[s].n++; if(r.assessment.verdict==='pqc') by[s].pqc++; if(r.assessment.severity>=2) by[s].bad++; }); });
   $('sources').innerHTML = '<div class="tablewrap"><table><thead><tr><th>Browser · profile</th><th class="num">Sites in window</th><th class="num">Evaluated</th><th class="num">PQC used</th><th class="num">Need attention</th></tr></thead><tbody>'+
     src.map(function(s){ var b=by[s.label]||{n:0,pqc:0,bad:0};
-      return '<tr><td>'+esc(s.label)+(s.error?' <span class="tag" title="'+esc(s.error)+'">read error</span>':'')+'</td><td class="num">'+s.hosts+'</td><td class="num">'+b.n+'</td><td class="num">'+b.pqc+'</td><td class="num">'+b.bad+'</td></tr>'; }).join('')+
+      return '<tr><td>'+esc(s.label)+(s.error?' <span class="tag">'+(s.denied?'Blocked by OS':'Not read')+'</span><div class="na" style="font-size:12px;white-space:normal">'+esc(s.error)+'</div>':'')+'</td><td class="num">'+s.hosts+'</td><td class="num">'+b.n+'</td><td class="num">'+b.pqc+'</td><td class="num">'+b.bad+'</td></tr>'; }).join('')+
     '</tbody></table></div>';
 })();
 
