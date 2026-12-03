@@ -19,7 +19,8 @@ Runs on **Windows 10/11**, **macOS** and **Linux** (x64 and ARM64) and reads
 | Edge (Stable/Beta/Dev/Canary) | ✓ | ✓ | ✓ (no Canary) |
 | Brave, Vivaldi, Opera, Chromium | ✓ (+ Opera GX) | ✓ (+ Opera GX) | ✓ (incl. Flatpak/Snap) |
 | Arc | ✓ (Microsoft Store package) | ✓ | |
-| Other Chromium-based browsers (e.g. Island, Prisma Access Browser) | ✓ auto-detected | planned | |
+| Island Enterprise Browser | ✓ auto-detected | ✓ (`~/Library/Application Support/Island`) | |
+| Other Chromium-based browsers (e.g. Prisma Access Browser) | ✓ auto-detected | | |
 
 **Auto-detection (Windows):** Chromium-based browsers that aren't in the list
 above are found by their standard folder layout,
@@ -69,6 +70,25 @@ saved in `~/PQC Checker Reports/`.
 | `-list-sources` | | show exactly which files would be read, then exit (reads nothing) |
 | `-no-probe` | | list hosts only, no network connections |
 | `-concurrency N`, `-timeout D` | 16, 8s | probing speed |
+
+## macOS privacy prompts ("would like to access data from other apps")
+
+PQC Checker reads only each browser's `History` file, but macOS privacy protection
+(TCC) doesn't grant access per file. It decides per **app and folder**, and for a
+command-line tool it charges the access to the **terminal app** you ran it from
+(Terminal, iTerm, ...). Some browsers' folders, especially managed enterprise browsers
+such as Island, can be covered by this protection. In that case macOS may show a prompt
+or a notification pointing to System Settings.
+
+- If you get a prompt, click **Allow** and run PQC Checker again.
+- If access is still blocked, the console and the report's **Browsers and profiles
+  read** section say *"access blocked by macOS privacy protection"* for that browser,
+  and every other browser is still checked. To include it, go to **System Settings →
+  Privacy & Security → Full Disk Access**, turn on your terminal app, run again, then
+  turn it off. On a company-managed Mac this setting may be locked by IT.
+- Or skip that browser, e.g. `-browsers chrome`.
+
+`-list-sources` shows which browsers can and can't be read, without reading anything.
 
 ## Least privilege, by design
 
@@ -182,6 +202,8 @@ Dependencies: `modernc.org/sqlite` (pure-Go SQLite) and
   file, and a GitHub Release is published. You can also
   re-run it for an existing tag from the Actions tab ("Run workflow").
 - **Dependabot** checks Go modules and GitHub Actions weekly.
+  Before a release, refresh the bundled public root CAs by hand:
+  `go get golang.org/x/crypto/x509roots/fallback@latest && go mod tidy`.
 
 ## License
 

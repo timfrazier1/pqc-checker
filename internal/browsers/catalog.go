@@ -32,6 +32,11 @@ func CatalogDarwin(env Env) []Browser {
 		chromium("Opera", "opera", Either, filepath.Join(as, "com.operasoftware.Opera")),
 		chromium("Opera GX", "opera", Either, filepath.Join(as, "com.operasoftware.OperaGX")),
 		chromium("Chromium", "chromium", Profiles, filepath.Join(as, "Chromium")),
+		// Island Enterprise Browser (Chromium-based). Data lives in
+		// ~/Library/Application Support/Island; accept a flat History or
+		// per-profile folders there, and a nested "User Data" folder.
+		chromium("Island", "island", Either, filepath.Join(as, "Island")),
+		chromium("Island", "island", Profiles, filepath.Join(as, "Island", "User Data")),
 	}
 }
 

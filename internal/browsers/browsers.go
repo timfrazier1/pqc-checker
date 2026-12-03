@@ -1,10 +1,12 @@
 // Package browsers discovers browser profiles for the current user from a
-// per-OS catalog (catalog_<os>.go). Discovery only lists directories and
-// checks for the presence of an allowed history file (via safefs.Exists,
-// which uses Lstat). It never opens any profile file.
+// per-OS catalog (catalog.go). Discovery only lists directories and checks
+// for the presence of an allowed history file (via safefs.Check, which uses
+// Lstat). It never opens any profile file.
 package browsers
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -80,25 +82,52 @@ func (p Profile) Label() string {
 	return p.Browser + " · " + p.Profile
 }
 
+// Problem is a browser (or profile) that is installed but could not be
+// examined, e.g. because macOS privacy protection blocked access.
+type Problem struct {
+	Browser string `json:"browser"`
+	Profile string `json:"profile,omitempty"`
+	Denied  bool   `json:"denied"` // blocked by OS permissions / privacy protection
+	Err     error  `json:"-"`
+}
+
+// Label is a short display name such as "Island" or "Island · Default".
+func (p Problem) Label() string {
+	if p.Profile == "" {
+		return p.Browser
+	}
+	return p.Browser + " · " + p.Profile
+}
+
 // Discover returns every profile with a history file, for the given browsers
-// (empty = all). A filter entry matches a browser's family ("edge") or its
-// full name ("edge beta", "microsoft edge").
+// (empty = all), plus problems for installed browsers that could not be
+// examined. A filter entry matches a browser's family ("edge") or its full
+// name ("edge beta", "microsoft edge").
 // Catalog entries come first; Chromium-based browsers that aren't in the
 // catalog (e.g. enterprise browsers such as Island) are then found by their
 // folder layout under the user's AppData (Windows).
-func Discover(env Env, only map[string]bool) []Profile {
+func Discover(env Env, only map[string]bool) ([]Profile, []Problem) {
 	known := Known(env)
 	return discover(append(known, DetectChromium(DetectRoots(env), known)...), only)
 }
 
-func discover(catalog []Browser, only map[string]bool) []Profile {
+func discover(catalog []Browser, only map[string]bool) ([]Profile, []Problem) {
 	var out []Profile
+	var problems []Problem
 	seen := map[string]bool{}
+	seenProblem := map[string]bool{}
 	for _, b := range catalog {
 		if !Matches(b, only) {
 			continue
 		}
-		for _, p := range profilesFor(b) {
+		ps, probs := profilesFor(b)
+		for _, p := range probs {
+			if !seenProblem[p.Label()] { // a browser may have several candidate folders
+				seenProblem[p.Label()] = true
+				problems = append(problems, p)
+			}
+		}
+		for _, p := range ps {
 			key := strings.ToLower(filepath.Clean(p.HistoryPath))
 			if seen[key] {
 				continue
@@ -107,7 +136,20 @@ func discover(catalog []Browser, only map[string]bool) []Profile {
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, problems
+}
+
+// problemFor turns a filesystem error into a Problem, or nil when the error
+// simply means "not installed / no history here".
+func problemFor(browser, profile string, err error) *Problem {
+	switch {
+	case err == nil, errors.Is(err, fs.ErrNotExist), errors.Is(err, safefs.ErrNotAllowed) && !errors.Is(err, fs.ErrPermission):
+		return nil
+	case errors.Is(err, fs.ErrPermission):
+		return &Problem{Browser: browser, Profile: profile, Denied: true, Err: err}
+	default:
+		return &Problem{Browser: browser, Profile: profile, Err: err}
+	}
 }
 
 // Matches reports whether b is selected by the -browsers filter.
@@ -132,24 +174,43 @@ func Families(catalog []Browser) []string {
 	return out
 }
 
-func profilesFor(b Browser) []Profile {
+func profilesFor(b Browser) ([]Profile, []Problem) {
 	file := HistoryFile(b.Engine)
 	if file == "" {
-		return nil
+		return nil, nil
 	}
 	var out []Profile
+	var problems []Problem
+	seen := map[string]bool{}
+	report := func(p *Problem) {
+		if p != nil && !seen[p.Label()] {
+			seen[p.Label()] = true
+			problems = append(problems, *p)
+		}
+	}
+	mk := func(profile, h string) Profile {
+		return Profile{Browser: b.Name, Family: b.Family, Engine: b.Engine, Profile: profile, Detected: b.Detected, HistoryPath: h}
+	}
 	for _, dir := range expandDirs(b.Dirs) {
+		// Is the browser installed here at all? (Lstat only.)
+		if _, err := os.Lstat(dir); err != nil {
+			report(problemFor(b.Name, "", err))
+			continue
+		}
 		if b.Layout == Flat || b.Layout == Either {
 			h := filepath.Join(dir, file)
-			if safefs.Exists(h) {
-				out = append(out, Profile{Browser: b.Name, Family: b.Family, Engine: b.Engine, Profile: "Default", Detected: b.Detected, HistoryPath: h})
-				if b.Layout == Flat {
-					continue
-				}
+			if err := safefs.Check(h); err == nil {
+				out = append(out, mk("Default", h))
+			} else {
+				report(problemFor(b.Name, "", err))
+			}
+			if b.Layout == Flat {
+				continue
 			}
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
+			report(problemFor(b.Name, "", err))
 			continue
 		}
 		var sub []Profile
@@ -158,14 +219,16 @@ func profilesFor(b Browser) []Profile {
 				continue
 			}
 			h := filepath.Join(dir, e.Name(), file)
-			if safefs.Exists(h) {
-				sub = append(sub, Profile{Browser: b.Name, Family: b.Family, Engine: b.Engine, Profile: e.Name(), Detected: b.Detected, HistoryPath: h})
+			if err := safefs.Check(h); err == nil {
+				sub = append(sub, mk(e.Name(), h))
+			} else {
+				report(problemFor(b.Name, e.Name(), err))
 			}
 		}
 		sort.Slice(sub, func(i, j int) bool { return profileOrder(sub[i].Profile) < profileOrder(sub[j].Profile) })
 		out = append(out, sub...)
 	}
-	return out
+	return out, problems
 }
 
 // expandDirs resolves '*' wildcards in catalog paths by listing directories.

@@ -2,6 +2,8 @@ package history
 
 import (
 	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -119,4 +121,19 @@ func keys(m map[string]*HostVisits) []string {
 		k = append(k, x)
 	}
 	return k
+}
+
+func TestEncryptedOrForeignHistoryIsReportedClearly(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "History.sqlite")
+	junk := make([]byte, 8192)
+	for i := range junk {
+		junk[i] = byte(i*7 + 3)
+	}
+	if err := os.WriteFile(p, junk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ReadChromium(p, time.Now().AddDate(0, 0, -30))
+	if !errors.Is(err, ErrUnreadableDB) {
+		t.Fatalf("got %v, want ErrUnreadableDB", err)
+	}
 }

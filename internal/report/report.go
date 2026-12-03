@@ -27,9 +27,10 @@ var pageTemplate string
 
 // SourceSummary describes one browser profile that was read.
 type SourceSummary struct {
-	Label string `json:"label"`
-	Hosts int    `json:"hosts"` // unique hosts in window from this profile
-	Error string `json:"error,omitempty"`
+	Label  string `json:"label"`
+	Hosts  int    `json:"hosts"` // unique hosts in window from this profile
+	Error  string `json:"error,omitempty"`
+	Denied bool   `json:"denied,omitempty"` // blocked by OS privacy protection
 }
 
 // Meta is report-level information.

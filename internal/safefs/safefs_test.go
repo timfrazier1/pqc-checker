@@ -157,3 +157,15 @@ func TestHistoryHasNoCompanions(t *testing.T) {
 		t.Fatalf("Chromium History must not pull in other files: %v", Companions["History"])
 	}
 }
+
+func TestRedactRemovesHome(t *testing.T) {
+	Home, AllowedRoots = "/Users/tim", []string{"/Users/tim", "/net/profiles/tim/Roaming"}
+	t.Cleanup(func() { Home, AllowedRoots = "", nil })
+	got := Redact("open /Users/tim/Library/Application Support/Island/Default/History: operation not permitted")
+	if got != "open ~/Library/Application Support/Island/Default/History: operation not permitted" {
+		t.Fatalf("got %q", got)
+	}
+	if got := Redact("open /net/profiles/tim/Roaming/Opera Software/History: denied"); got != "open <AppData>/Opera Software/History: denied" {
+		t.Fatalf("redirected root: got %q", got)
+	}
+}

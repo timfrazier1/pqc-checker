@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -131,7 +132,7 @@ func run() int {
 	for _, b := range splitCSV(o.browsers) {
 		only[strings.ToLower(b)] = true
 	}
-	profiles := browsers.Discover(browsers.Env{Home: home, LocalAppData: env.LocalAppData, RoamingAppData: env.RoamingAppData}, only)
+	profiles, problems := browsers.Discover(browsers.Env{Home: home, LocalAppData: env.LocalAppData, RoamingAppData: env.RoamingAppData}, only)
 
 	if o.listSources {
 		fmt.Println("PQC Checker would read ONLY these files (nothing has been read):")
@@ -145,7 +146,12 @@ func run() int {
 			}
 			fmt.Printf("  %-32s %s%s\n", p.Label(), p.HistoryPath, note)
 		}
+		for _, pr := range problems {
+			msg, _ := describeReadErr(pr.Err)
+			fmt.Printf("  %-32s (can't be checked: %s)\n", pr.Label(), msg)
+		}
 		fmt.Println("\nNo other browser files (cookies, passwords, autofill, sessions, preferences) are opened.")
+		printDeniedHelp(problemsDenied(problems, nil))
 		return 0
 	}
 
@@ -180,17 +186,24 @@ func run() int {
 			}
 		}
 		if err != nil {
-			s.Error = err.Error()
-			fmt.Printf("  ! %s: %v\n", p.Label(), err)
+			s.Error, s.Denied = describeReadErr(err)
+			fmt.Printf("  ! %-30s %s\n", p.Label(), s.Error)
 		} else {
 			fmt.Printf("  ✓ %-30s %4d sites\n", p.Label(), s.Hosts)
 		}
 		sources = append(sources, s)
 	}
 	cleanup() // history copies are no longer needed
-	if len(profiles) == 0 {
+	for _, pr := range problems {
+		s := report.SourceSummary{Label: pr.Label()}
+		s.Error, s.Denied = describeReadErr(pr.Err)
+		fmt.Printf("  ! %-30s %s\n", pr.Label(), s.Error)
+		sources = append(sources, s)
+	}
+	if len(profiles) == 0 && len(problems) == 0 {
 		fmt.Println("  No supported browser profiles were found for this user.")
 	}
+	printDeniedHelp(problemsDenied(problems, sources))
 
 	internalSuffixes := splitCSV(o.internalSuffix)
 	if o.autoInternal {
@@ -293,6 +306,70 @@ func openFile(p string) {
 		cmd = exec.Command("xdg-open", p)
 	}
 	_ = cmd.Start()
+}
+
+// describeReadErr turns a discovery/read error into a short, user-facing
+// message with the home directory redacted (reports never contain the
+// username), and says whether OS privacy protection blocked access.
+func describeReadErr(err error) (string, bool) {
+	switch {
+	case err == nil:
+		return "", false
+	case errors.Is(err, fs.ErrPermission):
+		if runtime.GOOS == "darwin" {
+			return "access blocked by macOS privacy protection", true
+		}
+		return "access denied by the operating system", true
+	case errors.Is(err, safefs.ErrLocked):
+		return safefs.ErrLocked.Error(), false
+	case errors.Is(err, history.ErrUnreadableDB):
+		return "history file is encrypted or not in the standard Chromium format, so it can't be read", false
+	}
+	return safefs.Redact(err.Error()), false
+}
+
+// problemsDenied lists the labels of browsers/profiles blocked by OS permissions.
+func problemsDenied(problems []browsers.Problem, sources []report.SourceSummary) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(l string) {
+		if !seen[l] {
+			seen[l] = true
+			out = append(out, l)
+		}
+	}
+	for _, p := range problems {
+		if p.Denied {
+			add(p.Label())
+		}
+	}
+	for _, s := range sources {
+		if s.Denied {
+			add(s.Label)
+		}
+	}
+	return out
+}
+
+func printDeniedHelp(denied []string) {
+	if len(denied) == 0 {
+		return
+	}
+	fmt.Printf("\nThe operating system blocked access to: %s\n", strings.Join(denied, ", "))
+	if runtime.GOOS != "darwin" {
+		fmt.Println("Run PQC Checker as the user who owns that browser profile, or skip it with -browsers.")
+		return
+	}
+	fmt.Print(`macOS privacy protection decides by app and folder, not by file. It charges the
+access to the terminal app you ran PQC Checker from (Terminal, iTerm, ...), even
+though PQC Checker only reads the History file. To include these browsers:
+  1. If macOS shows a prompt (for example "would like to access data from other
+     apps"), click Allow and run PQC Checker again.
+  2. If there's no prompt: System Settings > Privacy & Security > Full Disk Access,
+     turn on your terminal app, run again, then turn it off. On a company-managed
+     Mac this setting may be locked; ask IT.
+  3. Or leave them out: e.g. -browsers chrome
+`)
 }
 
 func splitCSV(s string) []string {

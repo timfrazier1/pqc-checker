@@ -10,6 +10,7 @@ package history
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -56,6 +57,10 @@ func FromChromiumTime(us int64) time.Time {
 	return time.UnixMicro(us - chromiumToUnixMicros).UTC()
 }
 
+// ErrUnreadableDB means the History file isn't a standard Chromium SQLite
+// database (for example, a browser that encrypts its local data).
+var ErrUnreadableDB = errors.New("history file is encrypted or not in Chromium's format")
+
 // HostVisits is the per-host aggregate from one profile.
 type HostVisits struct {
 	Host      string
@@ -87,6 +92,10 @@ func ReadChromium(dbPath string, since time.Time) (map[string]*HostVisits, error
 		WHERE v.visit_time >= ?
 		GROUP BY v.url`, ToChromiumTime(since))
 	if err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "not a database") || strings.Contains(msg, "encrypted") || strings.Contains(msg, "no such table") {
+			return nil, fmt.Errorf("%w: %v", ErrUnreadableDB, err)
+		}
 		return nil, fmt.Errorf("query history: %w", err)
 	}
 	defer rows.Close()

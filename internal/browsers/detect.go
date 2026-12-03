@@ -34,7 +34,7 @@ func DetectChromium(roots []string, known []Browser) []Browser {
 		b := Browser{Engine: history.Chromium, Dirs: []string{userData}, Layout: Profiles, Detected: true}
 		b.Name = detectedName(parts)
 		b.Family = strings.ToLower(strings.Fields(b.Name)[0])
-		if len(profilesFor(b)) > 0 {
+		if ps, _ := profilesFor(b); len(ps) > 0 {
 			out = append(out, b)
 		}
 	}

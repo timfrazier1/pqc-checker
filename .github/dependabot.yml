@@ -4,6 +4,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Separately versioned module inside golang.org/x/crypto (pseudo-versions
+      # only). Dependabot resolves it to golang.org/x/crypto releases that don't
+      # contain it and fails. Refresh the bundled public roots by hand before a release:
+      #   go get golang.org/x/crypto/x509roots/fallback@latest && go mod tidy
+      - dependency-name: golang.org/x/crypto/x509roots/fallback
   - package-ecosystem: github-actions
     directory: /
     schedule:

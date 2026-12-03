@@ -254,3 +254,20 @@ func sanitize(s string) string {
 	}
 	return b.String()
 }
+
+// Redact replaces the user's home directory in s with "~" (and any other
+// allowed root, e.g. AppData redirected to a network share, with
+// "<AppData>") so that error messages written to reports never contain the
+// username.
+func Redact(s string) string {
+	for _, r := range AllowedRoots {
+		if r == "" || r == string(filepath.Separator) || r == Home {
+			continue
+		}
+		s = strings.ReplaceAll(s, r, "<AppData>")
+	}
+	if Home == "" || Home == string(filepath.Separator) {
+		return s
+	}
+	return strings.ReplaceAll(s, Home, "~")
+}
