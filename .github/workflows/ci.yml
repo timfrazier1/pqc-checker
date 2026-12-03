@@ -53,8 +53,17 @@ jobs:
 
       - name: Cross-compile all targets
         run: |
-          ./scripts/build.sh "0.0.0-ci"
+          ./scripts/build.sh "0.2.0-ci.${GITHUB_RUN_NUMBER}"
           ls -l dist/
+
+      # Test builds for hands-on testing (e.g. on Windows) without cutting a
+      # release: download them from the run's "Artifacts" section.
+      - uses: actions/upload-artifact@v5
+        with:
+          name: test-builds-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
 
   native:
     # Runs the suite on the real OS: browser paths, safefs (Windows file
