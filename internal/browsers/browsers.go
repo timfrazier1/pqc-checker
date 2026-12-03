@@ -39,6 +39,9 @@ type Browser struct {
 	// expanded by listing the parent directory only.
 	Dirs   []string
 	Layout Layout
+	// Detected marks a Chromium-based browser found by its folder layout
+	// rather than from the catalog (see detect.go).
+	Detected bool
 }
 
 // HistoryFile returns the history database name for an engine.
@@ -65,6 +68,7 @@ type Profile struct {
 	Family      string         `json:"family"`
 	Engine      history.Engine `json:"engine"`
 	Profile     string         `json:"profile"`
+	Detected    bool           `json:"detected,omitempty"`
 	HistoryPath string         `json:"-"`
 }
 
@@ -79,8 +83,12 @@ func (p Profile) Label() string {
 // Discover returns every profile with a history file, for the given browsers
 // (empty = all). A filter entry matches a browser's family ("edge") or its
 // full name ("edge beta", "microsoft edge").
+// Catalog entries come first; Chromium-based browsers that aren't in the
+// catalog (e.g. enterprise browsers such as Island) are then found by their
+// folder layout under the user's AppData (Windows).
 func Discover(env Env, only map[string]bool) []Profile {
-	return discover(Known(env), only)
+	known := Known(env)
+	return discover(append(known, DetectChromium(DetectRoots(env), known)...), only)
 }
 
 func discover(catalog []Browser, only map[string]bool) []Profile {
@@ -134,7 +142,7 @@ func profilesFor(b Browser) []Profile {
 		if b.Layout == Flat || b.Layout == Either {
 			h := filepath.Join(dir, file)
 			if safefs.Exists(h) {
-				out = append(out, Profile{Browser: b.Name, Family: b.Family, Engine: b.Engine, Profile: "Default", HistoryPath: h})
+				out = append(out, Profile{Browser: b.Name, Family: b.Family, Engine: b.Engine, Profile: "Default", Detected: b.Detected, HistoryPath: h})
 				if b.Layout == Flat {
 					continue
 				}
@@ -151,7 +159,7 @@ func profilesFor(b Browser) []Profile {
 			}
 			h := filepath.Join(dir, e.Name(), file)
 			if safefs.Exists(h) {
-				sub = append(sub, Profile{Browser: b.Name, Family: b.Family, Engine: b.Engine, Profile: e.Name(), HistoryPath: h})
+				sub = append(sub, Profile{Browser: b.Name, Family: b.Family, Engine: b.Engine, Profile: e.Name(), Detected: b.Detected, HistoryPath: h})
 			}
 		}
 		sort.Slice(sub, func(i, j int) bool { return profileOrder(sub[i].Profile) < profileOrder(sub[j].Profile) })
@@ -186,17 +194,20 @@ func expandDirs(dirs []string) []string {
 	return out
 }
 
-// isUserProfileDir accepts real user profiles and skips Chromium's internal
-// System/Guest profiles.
+// isUserProfileDir skips Chromium's internal System/Guest profiles. Any other
+// subdirectory that holds a History file is a user profile: Chrome names them
+// "Default" / "Profile N", but enterprise browsers may use other names.
 func isUserProfileDir(name string) bool {
-	return name == "Default" || strings.HasPrefix(name, "Profile ")
+	return name != "System Profile" && name != "Guest Profile" && !strings.HasPrefix(name, ".")
 }
 
 func profileOrder(name string) string {
 	if name == "Default" {
 		return "0"
 	}
-	// "Profile 2" < "Profile 10"
-	n := strings.TrimPrefix(name, "Profile ")
-	return "1" + strings.Repeat("0", max(0, 6-len(n))) + n
+	if n, ok := strings.CutPrefix(name, "Profile "); ok {
+		// "Profile 2" < "Profile 10"
+		return "1" + strings.Repeat("0", max(0, 6-len(n))) + n
+	}
+	return "2" + name
 }

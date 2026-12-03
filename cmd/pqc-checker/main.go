@@ -139,7 +139,11 @@ func run() int {
 			fmt.Println("  (no supported browser profiles found)")
 		}
 		for _, p := range profiles {
-			fmt.Printf("  %-32s %s\n", p.Label(), p.HistoryPath)
+			note := ""
+			if p.Detected {
+				note = "  (auto-detected Chromium-based browser)"
+			}
+			fmt.Printf("  %-32s %s%s\n", p.Label(), p.HistoryPath, note)
 		}
 		fmt.Println("\nNo other browser files (cookies, passwords, autofill, sessions, preferences) are opened.")
 		return 0

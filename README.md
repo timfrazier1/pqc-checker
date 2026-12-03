@@ -19,8 +19,16 @@ Runs on **Windows 10/11**, **macOS** and **Linux** (x64 and ARM64) and reads
 | Edge (Stable/Beta/Dev/Canary) | ✓ | ✓ | ✓ (no Canary) |
 | Brave, Vivaldi, Opera, Chromium | ✓ (+ Opera GX) | ✓ (+ Opera GX) | ✓ (incl. Flatpak/Snap) |
 | Arc | ✓ (Microsoft Store package) | ✓ | |
+| Other Chromium-based browsers (e.g. Island, Prisma Access Browser) | ✓ auto-detected | planned | |
 
-Firefox, Safari (opt-in), Island and Prisma Access Browser are planned.
+**Auto-detection (Windows):** Chromium-based browsers that aren't in the list
+above are found by their standard folder layout,
+`%LOCALAPPDATA%` or `%APPDATA%` → `<Vendor>\[<Product>\]User Data\<profile>\History`.
+Only folder names are listed, and the only file opened is still `History`.
+`-list-sources` marks these as "auto-detected"; filter with
+`-browsers island` (the first word of the detected name).
+
+Firefox and Safari (opt-in) are planned.
 
 ## Run it (no admin needed)
 

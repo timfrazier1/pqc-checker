@@ -130,3 +130,68 @@ func TestCatalogsAreWellFormed(t *testing.T) {
 		}
 	}
 }
+
+func TestDetectUnlistedChromiumBrowsers(t *testing.T) {
+	home := t.TempDir()
+	if err := safefs.Init(home); err != nil {
+		t.Fatal(err)
+	}
+	la := filepath.Join(home, "AppData", "Local")
+	ra := filepath.Join(home, "AppData", "Roaming")
+	env := Env{Home: home, LocalAppData: la, RoamingAppData: ra}
+
+	// Known browser: must not be listed twice.
+	touch(t, filepath.Join(la, "Google", "Chrome", "User Data", "Default", "History"))
+	// Enterprise browsers in folders the catalog doesn't know.
+	touch(t, filepath.Join(la, "Island", "Island", "User Data", "Default", "History"))
+	touch(t, filepath.Join(la, "Island", "Island", "User Data", "Work Profile", "History")) // non-standard profile name
+	touch(t, filepath.Join(la, "Island", "Island", "User Data", "System Profile", "History"))
+	touch(t, filepath.Join(la, "Palo Alto Networks", "Prisma Access Browser", "User Data", "Default", "History"))
+	touch(t, filepath.Join(ra, "Acme", "Browser", "User Data", "Profile 1", "History"))
+	// Not browsers: WebView2 app data, an empty User Data folder, Temp.
+	touch(t, filepath.Join(la, "SomeApp", "EBWebView", "Default", "History"))
+	if err := os.MkdirAll(filepath.Join(la, "Empty", "User Data", "Default"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, filepath.Join(la, "Temp", "x", "User Data", "Default", "History"))
+
+	known := CatalogWindows(env)
+	got := labels(discover(append(known, DetectChromium([]string{la, ra}, known)...), nil))
+	want := "Google Chrome · Default; Acme Browser · Profile 1; Island · Default; Island · Work Profile; " +
+		"Prisma Access Browser · Default"
+	if got != want {
+		t.Errorf("discovered:\n got  %s\n want %s", got, want)
+	}
+
+	det := DetectChromium([]string{la, ra}, known)
+	fam := map[string]string{}
+	for _, b := range det {
+		fam[b.Name] = b.Family
+		if !b.Detected || b.Engine != history.Chromium {
+			t.Errorf("detected entry %+v", b)
+		}
+	}
+	if fam["Island"] != "island" || fam["Prisma Access Browser"] != "prisma" {
+		t.Errorf("families = %v", fam)
+	}
+	if got := labels(discover(det, map[string]bool{"island": true})); got != "Island · Default; Island · Work Profile" {
+		t.Errorf("-browsers island = %q", got)
+	}
+}
+
+func TestDetectedName(t *testing.T) {
+	for _, c := range []struct {
+		parts []string
+		want  string
+	}{
+		{[]string{"Island"}, "Island"},
+		{[]string{"Island", "Island"}, "Island"},
+		{[]string{"Palo Alto Networks", "Prisma Access Browser"}, "Prisma Access Browser"},
+		{[]string{"Acme", "Browser"}, "Acme Browser"},
+		{[]string{"Acme", "Application"}, "Acme Application"},
+	} {
+		if got := detectedName(c.parts); got != c.want {
+			t.Errorf("detectedName(%v) = %q, want %q", c.parts, got, c.want)
+		}
+	}
+}

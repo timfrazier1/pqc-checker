@@ -34,6 +34,13 @@ Open **PowerShell** in the folder (Shift+right-click → "Open PowerShell window
   `\History`. Nothing else is listed.
 - ❗ Report any browser/profile you use that is **missing**, with its folder
   (e.g. `%LOCALAPPDATA%\…\User Data`).
+- Island, Prisma Access Browser and other enterprise browsers should appear
+  marked "(auto-detected Chromium-based browser)". If one is missing, run this
+  (it only lists file names and sizes; it opens nothing) and send the output:
+  ```powershell
+  Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Depth 6 -Filter History -File -ErrorAction SilentlyContinue |
+    Select-Object FullName, Length, LastWriteTime
+  ```
 
 ## 3. Run while your browsers are open
 Leave Chrome/Edge **open** and run:
