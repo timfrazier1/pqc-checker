@@ -11,7 +11,7 @@ import (
 )
 
 func TestDescribeReadErrNeverLeaksHome(t *testing.T) {
-	safefs.AllowedRoot = "/Users/tim"
+	safefs.Home, safefs.AllowedRoots = "/Users/tim", []string{"/Users/tim"}
 	cases := []error{
 		&fs.PathError{Op: "open", Path: "/Users/tim/Library/Application Support/Island/Default/History", Err: fs.ErrPermission},
 		fmt.Errorf("%w: file is not a database", history.ErrUnreadableDB),

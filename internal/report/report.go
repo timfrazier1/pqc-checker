@@ -35,23 +35,26 @@ type SourceSummary struct {
 
 // Meta is report-level information.
 type Meta struct {
-	Tool          string            `json:"tool"`
-	Version       string            `json:"version"`
-	GeneratedAt   time.Time         `json:"generatedAt"`
-	LookbackDays  int               `json:"lookbackDays"`
-	TopN          int               `json:"topN"`
-	Policy        string            `json:"policy"`
-	Proxy         string            `json:"proxy"`
-	Platform      string            `json:"platform"`
-	Sources       []SourceSummary   `json:"sources"`
-	TotalUnique   int               `json:"totalUnique"`
-	SkippedLocal  int               `json:"skippedLocal"`
-	SkippedExcl   int               `json:"skippedExcluded"`
-	Truncated     int               `json:"truncated"`
-	Evaluated     int               `json:"evaluated"`
-	DurationSec   float64           `json:"durationSec"`
-	ProbesEnabled bool              `json:"probesEnabled"`
-	Labels        map[string]string `json:"labels"`
+	Tool         string    `json:"tool"`
+	Version      string    `json:"version"`
+	GeneratedAt  time.Time `json:"generatedAt"`
+	LookbackDays int       `json:"lookbackDays"`
+	TopN         int       `json:"topN"`
+	Policy       string    `json:"policy"`
+	Proxy        string    `json:"proxy"`
+	Platform     string    `json:"platform"`
+	// InternalSuffixes are the extra DNS suffixes treated as internal
+	// (from -internal-suffix and this computer's DNS search list).
+	InternalSuffixes []string          `json:"internalSuffixes,omitempty"`
+	Sources          []SourceSummary   `json:"sources"`
+	TotalUnique      int               `json:"totalUnique"`
+	SkippedLocal     int               `json:"skippedLocal"`
+	SkippedExcl      int               `json:"skippedExcluded"`
+	Truncated        int               `json:"truncated"`
+	Evaluated        int               `json:"evaluated"`
+	DurationSec      float64           `json:"durationSec"`
+	ProbesEnabled    bool              `json:"probesEnabled"`
+	Labels           map[string]string `json:"labels"`
 }
 
 // Data is the full report payload (also the JSON output).

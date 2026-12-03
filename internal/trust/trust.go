@@ -34,7 +34,8 @@ const (
 type Evaluator struct {
 	Public *x509.CertPool
 	// System is the OS pool. nil means "use the platform verifier"
-	// (macOS Security framework), which includes user/MDM-installed CAs.
+	// (macOS Security framework / Windows CryptoAPI), which includes user-,
+	// MDM- and Group Policy-installed CAs.
 	System *x509.CertPool
 	Now    func() time.Time
 }
@@ -111,10 +112,10 @@ func (e *Evaluator) Evaluate(host string, chain []*x509.Certificate, internal bo
 	switch {
 	case sysErr == nil && internal:
 		v.Status = InternalPKI
-		v.Detail = "trusted via a private CA installed on this Mac"
+		v.Detail = "trusted via a private CA installed on this computer"
 	case sysErr == nil:
 		v.Status = Intercepted
-		v.Detail = "public site presented a certificate from a private CA installed on this Mac - a TLS inspection proxy is likely answering for the site"
+		v.Detail = "public site presented a certificate from a private CA installed on this computer - a TLS inspection proxy is likely answering for the site"
 		v.Vendor = vendor
 	case vendor != "" && !internal:
 		v.Status = Intercepted

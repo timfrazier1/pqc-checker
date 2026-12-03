@@ -5,8 +5,9 @@
 //
 // Rules enforced here:
 //   - the file's base name must be exactly one of AllowedNames;
-//   - the path must be absolute, inside AllowedRoot (the current user's home),
-//     and must not be (or traverse) a symlink at the final element;
+//   - the path must be absolute and inside AllowedRoots (the current user's
+//     home and, on Windows, the user's own AppData folders); the final
+//     element must be a plain file (no symlink, junction or NTFS stream);
 //   - the file is opened O_RDONLY and copied into a private 0700 temp dir;
 //     the browser's own file is never written, locked or modified.
 package safefs
@@ -17,7 +18,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 )
 
 // AllowedNames is the complete list of browser-profile files the tool may read.
@@ -34,49 +37,105 @@ var ForbiddenNames = []string{
 	"Local State", "Preferences", "Secure Preferences",
 	"Current Session", "Last Session", "Sessions",
 	"Network Persistent State", "Trust Tokens", "Shortcuts", "Top Sites",
-	"key4.db", "logins.json", "cookies.sqlite", "formhistory.sqlite",
+	"Visited Links", "Favicons", "Bookmarks", "Extension State",
+	// Firefox / Gecko
+	"key4.db", "key3.db", "logins.json", "logins-backup.json", "cookies.sqlite",
+	"formhistory.sqlite", "cert9.db", "cert8.db", "permissions.sqlite",
+	"webappsstore.sqlite", "sessionstore.jsonlz4", "signedInUser.json", "prefs.js",
+	// Safari / WebKit
+	"Cookies.binarycookies", "LastSession.plist", "Bookmarks.plist", "Form Values",
 }
+
+// Companions lists, per allowed database name, the suffixes of companion
+// files (e.g. a SQLite write-ahead log "-wal") that must be copied with the
+// database so the newest records are not lost. A companion is copied only if
+// its full name is itself in AllowedNames. Chromium's History uses a rollback
+// journal and needs no companion.
+var Companions = map[string][]string{}
 
 // MaxCopyBytes caps how much is copied (history DBs are typically < 200 MB).
 const MaxCopyBytes = 2 << 30
 
-// AllowedRoot is the directory tree file access is confined to. It is set to
-// the current user's home directory by Init (tests may override it).
-var AllowedRoot string
+// Home is the current user's home directory (set by Init).
+var Home string
 
-// Init confines access to the current user's home directory.
-func Init() error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("cannot determine home directory: %w", err)
+// AllowedRoots are the directory trees file access is confined to: the
+// current user's home plus, on Windows, the user's own AppData folders when
+// they are redirected outside the home directory. Set by Init (tests may
+// override it).
+var AllowedRoots []string
+
+// Init confines access to home and the given per-user folders. Empty or
+// relative extra roots are ignored, as are roots already inside home.
+func Init(home string, extra ...string) error {
+	if home == "" || !filepath.IsAbs(home) {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("cannot determine home directory: %w", err)
+		}
+		home = h
 	}
-	AllowedRoot = filepath.Clean(home)
+	Home = filepath.Clean(home)
+	AllowedRoots = []string{Home}
+	for _, r := range extra {
+		if r == "" || !filepath.IsAbs(r) {
+			continue
+		}
+		r = filepath.Clean(r)
+		if within(Home, r) || r == Home {
+			continue
+		}
+		AllowedRoots = append(AllowedRoots, r)
+	}
 	return nil
+}
+
+// within reports whether path is strictly inside root. filepath.Rel compares
+// case-insensitively on Windows.
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // ErrNotAllowed is returned for any path that fails the allowlist checks.
 var ErrNotAllowed = errors.New("safefs: access to this file is not permitted")
 
+// ErrLocked is returned when the browser holds the history file locked
+// (Windows sharing/lock violations) even after retrying.
+var ErrLocked = errors.New("the history file is locked by the running browser - close the browser and run PQC Checker again")
+
 // Check validates that path may be read. It does not open the file.
 func Check(path string) error {
-	if AllowedRoot == "" {
+	if len(AllowedRoots) == 0 {
 		return fmt.Errorf("%w: safefs not initialised", ErrNotAllowed)
 	}
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("%w: path must be absolute", ErrNotAllowed)
 	}
 	clean := filepath.Clean(path)
+	if runtime.GOOS == "windows" && strings.Contains(clean[len(filepath.VolumeName(clean)):], ":") {
+		// "History:stream" would name an NTFS alternate data stream.
+		return fmt.Errorf("%w: alternate data streams are not allowed", ErrNotAllowed)
+	}
 	if !AllowedNames[filepath.Base(clean)] {
 		return fmt.Errorf("%w: %q is not a history file", ErrNotAllowed, filepath.Base(clean))
 	}
-	rel, err := filepath.Rel(AllowedRoot, clean)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return fmt.Errorf("%w: outside the current user's home directory", ErrNotAllowed)
+	inside := false
+	for _, root := range AllowedRoots {
+		if within(root, clean) {
+			inside = true
+			break
+		}
+	}
+	if !inside {
+		return fmt.Errorf("%w: outside the current user's own folders", ErrNotAllowed)
 	}
 	fi, err := os.Lstat(clean)
 	if err != nil {
 		return err
 	}
+	// Symlinks, Windows junctions/mount points (ModeIrregular) and devices
+	// are refused: only a plain file may be read.
 	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
 		return fmt.Errorf("%w: not a regular file", ErrNotAllowed)
 	}
@@ -100,23 +159,71 @@ func NewTempDir() (string, func(), error) {
 	return dir, func() { _ = os.RemoveAll(dir) }, nil
 }
 
-// CopyToTemp copies an allowed history file into tmpDir (read-only open of
-// the source) and returns the path of the private copy. Copying avoids the
-// lock the running browser holds and guarantees the original is untouched.
+// CopyToTemp copies an allowed history database, plus any allowed companion
+// files that exist (see Companions), into tmpDir and returns the path of the
+// private copy. Sources are opened read-only; copying avoids the lock the
+// running browser holds and guarantees the originals are untouched. On
+// Windows a sharing/lock violation is retried briefly, then ErrLocked is
+// returned.
 func CopyToTemp(src, tmpDir, name string) (string, error) {
 	if err := Check(src); err != nil {
 		return "", err
 	}
-	in, err := os.OpenFile(filepath.Clean(src), os.O_RDONLY, 0)
-	if err != nil {
+	dst := filepath.Join(tmpDir, sanitize(name)+".sqlite")
+	if err := copyWithRetry(filepath.Clean(src), dst); err != nil {
 		return "", err
 	}
-	defer in.Close()
+	base := filepath.Base(filepath.Clean(src))
+	for _, suffix := range Companions[base] {
+		comp := filepath.Clean(src) + suffix
+		if !AllowedNames[base+suffix] || Check(comp) != nil {
+			continue // absent (or not allowed): nothing to copy
+		}
+		if err := copyWithRetry(comp, dst+suffix); err != nil {
+			RemoveCopy(dst)
+			return "", err
+		}
+	}
+	return dst, nil
+}
 
-	dst := filepath.Join(tmpDir, sanitize(name)+".sqlite")
+// RemoveCopy deletes a private copy made by CopyToTemp and its companions.
+func RemoveCopy(dst string) {
+	_ = os.Remove(dst)
+	for _, sfx := range []string{"-wal", "-shm", "-journal"} {
+		_ = os.Remove(dst + sfx)
+	}
+}
+
+// lockRetries and lockDelay bound how long a locked file is retried.
+var (
+	lockRetries = 3
+	lockDelay   = 400 * time.Millisecond
+)
+
+func copyWithRetry(src, dst string) error {
+	var err error
+	for attempt := 0; attempt <= lockRetries; attempt++ {
+		if attempt > 0 {
+			time.Sleep(lockDelay)
+		}
+		err = copyOnce(src, dst)
+		if err == nil || !isLockErr(err) {
+			return err
+		}
+	}
+	return fmt.Errorf("%w (%v)", ErrLocked, err)
+}
+
+func copyOnce(src, dst string) error {
+	in, err := os.OpenFile(src, os.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return "", err
+		return err
 	}
 	n, err := io.Copy(out, io.LimitReader(in, MaxCopyBytes+1))
 	cerr := out.Close()
@@ -128,9 +235,8 @@ func CopyToTemp(src, tmpDir, name string) (string, error) {
 	}
 	if err != nil {
 		_ = os.Remove(dst)
-		return "", err
 	}
-	return dst, nil
+	return err
 }
 
 func sanitize(s string) string {
@@ -149,11 +255,19 @@ func sanitize(s string) string {
 	return b.String()
 }
 
-// Redact replaces the user's home directory in s with "~" so that error
-// messages written to reports never contain the username.
+// Redact replaces the user's home directory in s with "~" (and any other
+// allowed root, e.g. AppData redirected to a network share, with
+// "<AppData>") so that error messages written to reports never contain the
+// username.
 func Redact(s string) string {
-	if AllowedRoot == "" || AllowedRoot == "/" {
+	for _, r := range AllowedRoots {
+		if r == "" || r == string(filepath.Separator) || r == Home {
+			continue
+		}
+		s = strings.ReplaceAll(s, r, "<AppData>")
+	}
+	if Home == "" || Home == string(filepath.Separator) {
 		return s
 	}
-	return strings.ReplaceAll(s, AllowedRoot, "~")
+	return strings.ReplaceAll(s, Home, "~")
 }

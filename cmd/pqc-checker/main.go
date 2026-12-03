@@ -3,7 +3,7 @@
 //
 // Least privilege:
 //   - runs as the current user; never requests elevation;
-//   - reads only each Chromium profile's "History" database (via safefs),
+//   - reads only each browser profile's history database (via safefs),
 //     never cookies, passwords, autofill, sessions or preferences;
 //   - keeps hostnames only (no full URLs, no page titles);
 //   - performs TLS handshakes only (no HTTP requests, no credentials);
@@ -11,6 +11,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -19,7 +20,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -27,6 +27,7 @@ import (
 	"pqc-checker/internal/browsers"
 	"pqc-checker/internal/classify"
 	"pqc-checker/internal/history"
+	"pqc-checker/internal/platform"
 	"pqc-checker/internal/probe"
 	"pqc-checker/internal/report"
 	"pqc-checker/internal/safefs"
@@ -35,7 +36,7 @@ import (
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.1.0-dev"
+var version = "0.2.0-dev"
 
 type options struct {
 	days           int
@@ -54,10 +55,18 @@ type options struct {
 	noProbe        bool
 	showVersion    bool
 	noResolve      bool
+	autoInternal   bool
 }
 
 func main() {
-	os.Exit(run())
+	code := run()
+	// Double-clicked in Windows Explorer: the console window closes as soon
+	// as the program exits, so keep it open until the user has read it.
+	if platform.OwnsConsole() {
+		fmt.Print("\nPress Enter to close this window.")
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	}
+	os.Exit(code)
 }
 
 func run() int {
@@ -65,14 +74,15 @@ func run() int {
 	fs := flag.NewFlagSet("pqc-checker", flag.ContinueOnError)
 	fs.IntVar(&o.days, "days", 30, "lookback window in days")
 	fs.IntVar(&o.top, "top", 300, "evaluate the N most-visited hosts (0 = all)")
-	fs.StringVar(&o.out, "out", "", "report folder (default ~/PQC Checker Reports)")
+	fs.StringVar(&o.out, "out", "", "report folder (default "+defaultOutHelp()+")")
 	fs.BoolVar(&o.open, "open", true, "open the HTML report when done (use -open=false to skip)")
 	fs.BoolVar(&o.json, "json", false, "also write a JSON report")
 	fs.BoolVar(&o.csv, "csv", false, "also write a CSV report")
 	fs.StringVar(&o.policy, "policy", classify.PolicyHybrid, "compliance policy: hybrid | cnsa2")
 	fs.StringVar(&o.internalSuffix, "internal-suffix", "", "extra internal DNS suffixes, comma-separated (e.g. corp.example.com)")
+	fs.BoolVar(&o.autoInternal, "auto-internal", true, "also treat this computer's DNS search suffixes as internal (-auto-internal=false to skip)")
 	fs.StringVar(&o.exclude, "exclude", "", "hosts to skip, comma-separated (exact, *.domain or .domain)")
-	fs.StringVar(&o.browsers, "browsers", "", "limit to browsers, comma-separated (e.g. chrome,edge,brave,arc)")
+	fs.StringVar(&o.browsers, "browsers", "", "limit to browsers, comma-separated: "+strings.Join(browsers.Families(browsers.Known(browsers.Env{Home: "/"})), ","))
 	fs.StringVar(&o.proxy, "proxy", "auto", "proxy: auto | none | http://host:port")
 	fs.IntVar(&o.concurrency, "concurrency", 16, "hosts probed in parallel")
 	fs.DurationVar(&o.timeout, "timeout", 8*time.Second, "per-handshake timeout")
@@ -106,25 +116,35 @@ func run() int {
 		return 2
 	}
 
-	if err := safefs.Init(); err != nil {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: cannot determine home directory:", err)
+		return 1
+	}
+	env := platform.Env(home)
+	if err := safefs.Init(env.Home, env.LocalAppData, env.RoamingAppData); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
-	home := safefs.AllowedRoot
+	home = safefs.Home
 
 	only := map[string]bool{}
 	for _, b := range splitCSV(o.browsers) {
 		only[strings.ToLower(b)] = true
 	}
-	profiles, problems := browsers.Discover(home, only)
+	profiles, problems := browsers.Discover(browsers.Env{Home: home, LocalAppData: env.LocalAppData, RoamingAppData: env.RoamingAppData}, only)
 
 	if o.listSources {
 		fmt.Println("PQC Checker would read ONLY these files (nothing has been read):")
 		if len(profiles) == 0 {
-			fmt.Println("  (no Chromium-based browser profiles found)")
+			fmt.Println("  (no supported browser profiles found)")
 		}
 		for _, p := range profiles {
-			fmt.Printf("  %-32s %s\n", p.Label(), p.HistoryPath)
+			note := ""
+			if p.Detected {
+				note = "  (auto-detected Chromium-based browser)"
+			}
+			fmt.Printf("  %-32s %s%s\n", p.Label(), p.HistoryPath, note)
 		}
 		for _, pr := range problems {
 			msg, _ := describeReadErr(pr.Err)
@@ -158,8 +178,8 @@ func run() int {
 		cp, err := safefs.CopyToTemp(p.HistoryPath, tmp, fmt.Sprintf("p%02d", i))
 		if err == nil {
 			var agg map[string]*history.HostVisits
-			agg, err = history.ReadChromium(cp, since)
-			_ = os.Remove(cp)
+			agg, err = history.Read(p.Engine, cp, since)
+			safefs.RemoveCopy(cp)
 			if err == nil {
 				s.Hosts = len(agg)
 				merger.Add(p.Label(), agg)
@@ -181,9 +201,17 @@ func run() int {
 		sources = append(sources, s)
 	}
 	if len(profiles) == 0 && len(problems) == 0 {
-		fmt.Println("  No Chromium-based browser profiles were found for this user.")
+		fmt.Println("  No supported browser profiles were found for this user.")
 	}
 	printDeniedHelp(problemsDenied(problems, sources))
+
+	internalSuffixes := splitCSV(o.internalSuffix)
+	if o.autoInternal {
+		if auto := platform.DNSSuffixes(); len(auto) > 0 {
+			fmt.Printf("Treating this computer's DNS suffixes as internal: %s\n", strings.Join(auto, ", "))
+			internalSuffixes = append(internalSuffixes, auto...)
+		}
+	}
 
 	sel := merger.Select(o.top, splitCSV(o.exclude))
 	fmt.Printf("Found %d unique sites; evaluating %d.\n", sel.TotalUnique, len(sel.Hosts))
@@ -198,7 +226,7 @@ func run() int {
 	if o.noProbe {
 		for _, h := range sel.Hosts {
 			r := scan.Result{Host: h.Host, Port: h.Port, Visits: h.Visits, LastVisit: h.LastVisit, Sources: h.Sources, HTTPOnly: h.HTTPOnly}
-			r.Internal, r.InternalReason = classify.InternalByName(h.Host, splitCSV(o.internalSuffix))
+			r.Internal, r.InternalReason = classify.InternalByName(h.Host, internalSuffixes)
 			r.Assessment = classify.Assessment{Verdict: classify.Unreachable, Label: "Not tested", Measured: "none", Hint: "Run without -no-probe to test this site."}
 			r.Trust.Status = trust.Unknown
 			results = append(results, r)
@@ -209,7 +237,7 @@ func run() int {
 			Concurrency:     o.concurrency,
 			Timeout:         o.timeout,
 			Policy:          o.policy,
-			InternalSuffix:  splitCSV(o.internalSuffix),
+			InternalSuffix:  internalSuffixes,
 			Dialer:          pc.NewDialer(o.timeout),
 			Trust:           trust.New(),
 			Now:             start,
@@ -228,14 +256,14 @@ func run() int {
 	data := report.New(report.Meta{
 		Tool: "PQC Checker", Version: version, GeneratedAt: start,
 		LookbackDays: o.days, TopN: o.top, Policy: o.policy, Proxy: pc.Display,
-		Platform: runtime.GOOS + "/" + runtime.GOARCH, Sources: sources,
+		Platform: runtime.GOOS + "/" + runtime.GOARCH, Sources: sources, InternalSuffixes: internalSuffixes,
 		TotalUnique: sel.TotalUnique, SkippedLocal: sel.SkippedLocal, SkippedExcl: sel.SkippedExcl,
 		Truncated: sel.TruncatedTopN, DurationSec: time.Since(start).Seconds(), ProbesEnabled: !o.noProbe,
 	}, results)
 
 	outDir := o.out
 	if outDir == "" {
-		outDir = filepath.Join(home, "PQC Checker Reports")
+		outDir = platform.DefaultReportDir(home)
 	}
 	base := "pqc-report-" + start.Format("2006-01-02-150405")
 	htmlPath, extra, err := report.WriteFiles(outDir, base, data, o.json, o.csv)
@@ -292,6 +320,8 @@ func describeReadErr(err error) (string, bool) {
 			return "access blocked by macOS privacy protection", true
 		}
 		return "access denied by the operating system", true
+	case errors.Is(err, safefs.ErrLocked):
+		return safefs.ErrLocked.Error(), false
 	case errors.Is(err, history.ErrUnreadableDB):
 		return "history file is encrypted or not in the standard Chromium format, so it can't be read", false
 	}
@@ -357,4 +387,11 @@ func trunc(s string, n int) string {
 		return s
 	}
 	return s[:n-1] + "…"
+}
+
+func defaultOutHelp() string {
+	if runtime.GOOS == "windows" {
+		return `Documents\PQC Checker Reports`
+	}
+	return "~/PQC Checker Reports"
 }

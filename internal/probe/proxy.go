@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +27,24 @@ type ProxyConfig struct {
 	URL        *url.URL `json:"-"`
 	Display    string   `json:"display"` // e.g. "direct", "http://proxy:8080 (macOS system)"
 	Exceptions []string `json:"-"`
-	PACURL     string   `json:"pacUrl,omitempty"` // detected but not evaluated
+	PACURL     string   `json:"pacUrl,omitempty"`
+	// PerHost, when set, chooses the proxy for each site (Windows evaluates
+	// PAC / WPAD this way). It returns the proxies to try in order; an empty
+	// list means connect directly. On error the static URL/Exceptions apply.
+	PerHost func(host string, port int) ([]*url.URL, error) `json:"-"`
+}
+
+// Route returns the proxies to try for host:port, in order. Empty = direct.
+func (pc ProxyConfig) Route(host string, port int) []*url.URL {
+	if pc.PerHost != nil {
+		if ps, err := pc.PerHost(host, port); err == nil {
+			return ps
+		}
+	}
+	if pc.Bypass(host) {
+		return nil
+	}
+	return []*url.URL{pc.URL}
 }
 
 // DetectProxy resolves --proxy: "none", "auto", or an explicit URL.
@@ -53,7 +71,8 @@ func DetectProxy(mode string) (ProxyConfig, error) {
 			}
 		}
 	}
-	// 2) OS system settings (macOS: scutil --proxy).
+	// 2) OS system settings (macOS: scutil --proxy; Windows: the user's
+	// Internet Options, with PAC / WPAD evaluated per site by WinHTTP).
 	if pc, ok := systemProxy(); ok {
 		return pc, nil
 	}
@@ -116,8 +135,13 @@ func (pc ProxyConfig) Bypass(host string) bool {
 			if !strings.Contains(host, ".") {
 				return true
 			}
-		case strings.HasPrefix(e, "*."):
+		case strings.HasPrefix(e, "*.") && !strings.Contains(e[2:], "*"):
 			if history.MatchAny(host, []string{e}) {
+				return true
+			}
+		case strings.Contains(e, "*"):
+			// Windows-style patterns such as "10.*" or "*corp*".
+			if wildcardMatch(e, host) {
 				return true
 			}
 		case strings.HasPrefix(e, "."):
@@ -144,19 +168,36 @@ type proxyDialer struct {
 }
 
 func (p *proxyDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	host, _, _ := net.SplitHostPort(addr)
-	if p.pc.Bypass(host) {
+	host, portStr, _ := net.SplitHostPort(addr)
+	port, _ := strconv.Atoi(portStr)
+	proxies := p.pc.Route(host, port)
+	if len(proxies) == 0 {
 		return p.nd.DialContext(ctx, network, addr)
 	}
-	c, err := p.nd.DialContext(ctx, "tcp", p.pc.URL.Host)
+	var lastErr error
+	for _, pu := range proxies {
+		c, err := p.connectVia(ctx, pu, addr)
+		if err == nil {
+			return c, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
+}
+
+func (p *proxyDialer) connectVia(ctx context.Context, pu *url.URL, addr string) (net.Conn, error) {
+	c, err := p.nd.DialContext(ctx, "tcp", pu.Host)
 	if err != nil {
-		return nil, &ProxyError{Msg: "cannot reach proxy " + p.pc.URL.Host + ": " + err.Error()}
+		return nil, &ProxyError{Msg: "cannot reach proxy " + pu.Host + ": " + err.Error()}
 	}
 	if dl, ok := ctx.Deadline(); ok {
 		_ = c.SetDeadline(dl)
 	}
 	req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\nUser-Agent: pqc-checker\r\n"
-	if u := p.pc.URL.User; u != nil {
+	if u := pu.User; u != nil {
 		pw, _ := u.Password()
 		req += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(u.Username()+":"+pw)) + "\r\n"
 	}
@@ -169,12 +210,12 @@ func (p *proxyDialer) DialContext(ctx context.Context, network, addr string) (ne
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
 		c.Close()
-		return nil, &ProxyError{Msg: "bad CONNECT response: " + err.Error()}
+		return nil, &ProxyError{Msg: "bad CONNECT response from " + pu.Host + ": " + err.Error()}
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		c.Close()
-		return nil, &ProxyError{Msg: "CONNECT " + addr + " refused: " + resp.Status}
+		return nil, &ProxyError{Msg: "CONNECT " + addr + " refused by " + pu.Host + ": " + resp.Status}
 	}
 	_ = c.SetDeadline(time.Time{})
 	if br.Buffered() > 0 {
@@ -240,4 +281,85 @@ func parseScutil(out []byte) (ProxyConfig, bool) {
 		return pc, true
 	}
 	return ProxyConfig{}, false
+}
+
+// wildcardMatch matches host against a pattern where '*' matches any run of
+// characters (Windows proxy-bypass semantics). Case-insensitive.
+func wildcardMatch(pattern, host string) bool {
+	pattern, host = strings.ToLower(pattern), strings.ToLower(host)
+	parts := strings.Split(pattern, "*")
+	if !strings.HasPrefix(host, parts[0]) {
+		return false
+	}
+	host = host[len(parts[0]):]
+	for i, part := range parts[1:] {
+		if i == len(parts)-2 {
+			return strings.HasSuffix(host, part)
+		}
+		idx := strings.Index(host, part)
+		if idx < 0 {
+			return false
+		}
+		host = host[idx+len(part):]
+	}
+	return true
+}
+
+// ParseWinProxyList parses a Windows proxy string as stored in Internet
+// Options or returned by WinHTTP: entries separated by ';' or whitespace,
+// each "host:port", "scheme://host:port" or "proto=host:port". For TLS
+// probing the https= entry is preferred, then an unqualified entry, then
+// http=. socks= and ftp= entries are ignored (only HTTP CONNECT proxies are
+// supported). The result keeps the order of preference.
+func ParseWinProxyList(s string) []*url.URL {
+	var https, plain, httpOnly []*url.URL
+	for _, e := range strings.FieldsFunc(s, func(r rune) bool { return r == ';' || r == ' ' || r == '\t' }) {
+		proto, val, hasProto := strings.Cut(e, "=")
+		if !hasProto {
+			val, proto = e, ""
+		}
+		if strings.HasPrefix(strings.ToLower(val), "socks") {
+			continue
+		}
+		u, err := parseProxyURL(val)
+		if err != nil {
+			continue
+		}
+		switch strings.ToLower(proto) {
+		case "https":
+			https = append(https, u)
+		case "":
+			plain = append(plain, u)
+		case "http":
+			httpOnly = append(httpOnly, u)
+		}
+	}
+	return append(append(https, plain...), httpOnly...)
+}
+
+// ParseWinBypass splits a Windows ProxyOverride / bypass list
+// ("<local>;*.corp.com;10.*") into Bypass exceptions.
+func ParseWinBypass(s string) []string {
+	var out []string
+	for _, e := range strings.FieldsFunc(s, func(r rune) bool { return r == ';' || r == ' ' || r == '\t' || r == ',' }) {
+		e = strings.TrimSpace(e)
+		if i := strings.Index(e, "://"); i >= 0 {
+			e = e[i+3:]
+		}
+		if e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// staticWinConfig builds the static part of a Windows proxy configuration.
+func staticWinConfig(proxy, bypass string) ProxyConfig {
+	pc := ProxyConfig{Display: "direct"}
+	if ps := ParseWinProxyList(proxy); len(ps) > 0 {
+		pc.URL = ps[0]
+		pc.Exceptions = ParseWinBypass(bypass)
+		pc.Display = redact(ps[0]) + " (Windows system proxy)"
+	}
+	return pc
 }

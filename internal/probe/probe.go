@@ -177,7 +177,7 @@ func classifyErr(err error, wi *WireInfo) (string, string) {
 		return "dns", "DNS lookup failed: " + dnsErr.Err
 	case errors.Is(err, context.DeadlineExceeded) || isTimeout(err):
 		return "timeout", "timed out"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, syscall.ECONNREFUSED) || isRefusedOS(err):
 		return "refused", "connection refused"
 	case errors.As(err, &alertErr):
 		return "alert", "server sent TLS alert: " + AlertName(uint8(alertErr))
@@ -189,7 +189,7 @@ func classifyErr(err error, wi *WireInfo) (string, string) {
 		return "version", "no common TLS version"
 	case strings.Contains(msg, "unsupported curve") || strings.Contains(msg, "CurvePreferences") || strings.Contains(msg, "key share"):
 		return "group", "server selected a group that was not offered"
-	case errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || strings.Contains(msg, "connection reset"):
+	case errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || isResetOS(err) || strings.Contains(msg, "connection reset"):
 		return "reset", "connection closed during handshake"
 	}
 	return "error", msg
