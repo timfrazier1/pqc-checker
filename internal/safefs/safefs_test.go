@@ -4,13 +4,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func setup(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	AllowedRoot = root
+	if err := Init(root); err != nil {
+		t.Fatal(err)
+	}
 	return root
 }
 
@@ -52,7 +55,7 @@ func TestHistoryAllowedAndCopied(t *testing.T) {
 		t.Fatalf("copy mismatch")
 	}
 	fi, _ := os.Stat(dst)
-	if fi.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("copy perms = %v, want 0600", fi.Mode().Perm())
 	}
 }
@@ -78,5 +81,79 @@ func TestOutsideRootAndSymlinkRejected(t *testing.T) {
 	}
 	if err := Check("relative/History"); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("relative path: got %v", err)
+	}
+}
+
+func TestExtraRootsForRedirectedAppData(t *testing.T) {
+	home := t.TempDir()
+	roaming := t.TempDir() // e.g. AppData redirected to a network share
+	if err := Init(home, roaming, filepath.Join(home, "AppData", "Local"), "relative\\path", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(AllowedRoots) != 2 {
+		t.Fatalf("AllowedRoots = %v, want home + redirected roaming only", AllowedRoots)
+	}
+	p := filepath.Join(roaming, "Opera Software", "Opera Stable", "History")
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	_ = os.WriteFile(p, []byte("x"), 0o600)
+	if err := Check(p); err != nil {
+		t.Errorf("history in redirected AppData rejected: %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "History")
+	_ = os.WriteFile(other, []byte("x"), 0o600)
+	if err := Check(other); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("unrelated folder accepted: %v", err)
+	}
+}
+
+func TestRootItselfAndParentEscapesRejected(t *testing.T) {
+	root := setup(t)
+	for _, p := range []string{
+		filepath.Join(root, "..", "History"),
+		filepath.Join(root, "a", "..", "..", "History"),
+	} {
+		if err := Check(p); !errors.Is(err, ErrNotAllowed) {
+			t.Errorf("Check(%q) = %v, want ErrNotAllowed", p, err)
+		}
+	}
+}
+
+func TestCompanionsCopiedOnlyWhenAllowed(t *testing.T) {
+	root := setup(t)
+	// Simulate a WAL-mode engine (as Firefox/Safari will need) by allowing a
+	// test database name and its -wal companion for this test only.
+	AllowedNames["test.sqlite"] = true
+	AllowedNames["test.sqlite-wal"] = true
+	Companions["test.sqlite"] = []string{"-wal", "-shm"}
+	t.Cleanup(func() {
+		delete(AllowedNames, "test.sqlite")
+		delete(AllowedNames, "test.sqlite-wal")
+		delete(Companions, "test.sqlite")
+	})
+	src := filepath.Join(root, "prof", "test.sqlite")
+	_ = os.MkdirAll(filepath.Dir(src), 0o700)
+	_ = os.WriteFile(src, []byte("db"), 0o600)
+	_ = os.WriteFile(src+"-wal", []byte("wal"), 0o600)
+	_ = os.WriteFile(src+"-shm", []byte("shm"), 0o600) // not allowed: must not be copied
+	tmp := t.TempDir()
+	dst, err := CopyToTemp(src, tmp, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst + "-wal"); string(b) != "wal" {
+		t.Errorf("WAL companion not copied")
+	}
+	if _, err := os.Stat(dst + "-shm"); err == nil {
+		t.Errorf("non-allowlisted companion was copied")
+	}
+	RemoveCopy(dst)
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Errorf("RemoveCopy left %d files", len(entries))
+	}
+}
+
+func TestHistoryHasNoCompanions(t *testing.T) {
+	if len(Companions["History"]) != 0 {
+		t.Fatalf("Chromium History must not pull in other files: %v", Companions["History"])
 	}
 }

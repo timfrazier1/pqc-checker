@@ -290,14 +290,16 @@ var N = R.length;
 var needAttention = R.filter(function(r){return r.assessment.severity>=2;}).length;
 var policyName = M.policy==='cnsa2' ? 'CNSA 2.0 (ML-KEM-1024 only)' : 'Hybrid ML-KEM (any standardized PQ hybrid)';
 
+function osName(p){ var o=String(p||'').split('/'); var n={darwin:'macOS',windows:'Windows',linux:'Linux'}[o[0]]||o[0]; var a={amd64:'x64',arm64:'ARM64'}[o[1]]||o[1]||''; return n+(a?' ('+a+')':''); }
 // ---------- header ----------
 $('meta').innerHTML = [
   'Generated '+esc(fmtDT(M.generatedAt)),
   'Last '+esc(M.lookbackDays)+' days',
   'Top '+esc(M.topN>0?M.topN:'all')+' sites',
   'Policy: '+esc(policyName),
-  'Network: '+esc(trunc(M.proxy,70))
-].map(function(s){return '<span class="chip">'+s+'</span>';}).join('');
+  'Network: '+esc(trunc(M.proxy,70)),
+  'OS: '+esc(osName(M.platform))
+].concat((M.internalSuffixes||[]).length ? ['Internal domains: '+esc(trunc(M.internalSuffixes.join(', '),60))] : []).map(function(s){return '<span class="chip">'+s+'</span>';}).join('');
 
 if(!N){
   $('headline').innerHTML = '<b>No sites to evaluate.</b><span class="small">No https/http history was found in the last '+esc(M.lookbackDays)+' days for the browsers checked.</span>';
@@ -541,7 +543,7 @@ $('csvBtn').addEventListener('click',function(){
 // ---------- sources ----------
 (function(){
   var src = M.sources||[];
-  if(!src.length){ $('sources').innerHTML='<div class="empty">No Chromium-based browser profiles were found.</div>'; return; }
+  if(!src.length){ $('sources').innerHTML='<div class="empty">No supported browser profiles were found.</div>'; return; }
   var by = {}; R.forEach(function(r){ (r.sources||[]).forEach(function(s){ by[s]=by[s]||{n:0,pqc:0,bad:0}; by[s].n++; if(r.assessment.verdict==='pqc') by[s].pqc++; if(r.assessment.severity>=2) by[s].bad++; }); });
   $('sources').innerHTML = '<div class="tablewrap"><table><thead><tr><th>Browser · profile</th><th class="num">Sites in window</th><th class="num">Evaluated</th><th class="num">PQC used</th><th class="num">Need attention</th></tr></thead><tbody>'+
     src.map(function(s){ var b=by[s.label]||{n:0,pqc:0,bad:0};
@@ -556,10 +558,10 @@ $('method').innerHTML = [
   '<li><b>B · PQ-only:</b> offers only hybrid post-quantum groups (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024). Success means the site is <b>PQC compliant</b>: it supports post-quantum key exchange when asked.</li>'+
   '<li><b>C · CNSA 2.0:</b> offers only ML-KEM-1024-based groups.</li><li><b>D · Classical:</b> a baseline that shows whether the site works at all without post-quantum key shares.</li></ul>',
   '<h3>Used vs. compliant</h3><p>Browsers do not record which key exchange they used, so "Used PQC" is measured now with a browser-equivalent handshake. It is what a current Chrome or Edge on this computer gets from that site today. A site can be compliant but not preferred if it supports a hybrid group yet picks a classical one by default.</p>',
-  '<h3>TLS inspection</h3><p>Every certificate was checked against a built-in list of public root CAs and against the trust store on this Mac. A public site whose certificate only chains to a CA installed on this Mac means a corporate TLS-inspection proxy answered. Those sites are marked <b>Inspected</b>: the result describes the proxy, not the site. To measure them, run PQC Checker on a network without inspection or ask for the proxy\'s server-side logs.</p>',
+  '<h3>TLS inspection</h3><p>Every certificate was checked against a built-in list of public root CAs and against this computer\'s own trust store. A public site whose certificate only chains to a CA installed on this computer means a corporate TLS-inspection proxy answered. Those sites are marked <b>Inspected</b>: the result describes the proxy, not the site. To measure them, run PQC Checker on a network without inspection or ask for the proxy\'s server-side logs.</p>',
   '<h3>Certificates</h3><p>This report evaluates key exchange, which protects traffic against "harvest now, decrypt later". Certificate signatures in the public WebPKI are still classical (RSA/ECDSA) everywhere today, so they are shown for information only.</p>',
   '<h3>Policy</h3><p>Current policy: <b>'+esc(policyName)+'</b>. Standards: RFC 10024 (hybrid ML-KEM groups for TLS 1.3), NIST FIPS 203 (ML-KEM). CNSA 2.0 requires ML-KEM-1024.</p>',
-  '<h3>Privacy</h3><p>Only the <code>History</code> database of each Chromium-based browser profile was read, from a temporary copy that was deleted afterwards. Only hostnames, visit counts and dates are kept. Full URLs, page titles, cookies, passwords and other profile data were not read or stored. This report contains no username or computer name and stays on this computer.</p>'
+  '<h3>Privacy</h3><p>Only the history database of each browser profile (<code>History</code> for Chromium-based browsers) was read, from a temporary copy that was deleted afterwards. Only hostnames, visit counts and dates are kept. Full URLs, page titles, cookies, passwords and other profile data were not read or stored. This report contains no username or computer name and stays on this computer.</p>'
 ].join('');
 
 $('foot').innerHTML = esc(M.tool)+' '+esc(M.version)+' · '+esc(M.platform)+' · scan took '+esc(Math.round(M.durationSec))+' s · '+

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   test:
-    name: Test (Linux)
+    name: Lint, test and cross-compile (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,21 +34,52 @@ jobs:
             echo "These files need gofmt:"; echo "$unformatted"; exit 1
           fi
 
-      - name: Vet (Linux and macOS targets)
+      - name: Vet (every target OS)
         run: |
           go vet ./...
           GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=arm64 go vet ./...
 
       - name: Test (includes the least-privilege safety gate)
         run: go test -race -count=1 ./...
 
       - name: Check for known vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-
-      - name: Cross-compile macOS binaries
-        env:
-          CGO_ENABLED: "0"
         run: |
-          GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/pqc-checker-arm64 ./cmd/pqc-checker
-          GOOS=darwin GOARCH=amd64 go build -trimpath -o /tmp/pqc-checker-amd64 ./cmd/pqc-checker
-          ls -l /tmp/pqc-checker-*
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          GOOS=windows go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: Cross-compile all targets
+        run: |
+          ./scripts/build.sh "0.0.0-ci"
+          ls -l dist/
+
+  native:
+    # Runs the suite on the real OS: browser paths, safefs (Windows file
+    # semantics), system proxy (WinHTTP PAC evaluation), trust store, DNS
+    # suffixes and console detection are exercised natively.
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test -count=1 -v ./...
+
+      - name: Build and smoke test (reads nothing, makes no connections)
+        shell: bash
+        run: |
+          go build -o pqc-checker-ci ./cmd/pqc-checker
+          ./pqc-checker-ci -version
+          ./pqc-checker-ci -list-sources

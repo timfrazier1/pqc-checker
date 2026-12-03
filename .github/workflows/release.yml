@@ -3,6 +3,7 @@ name: Release
 # Publishes a GitHub Release when a version tag is pushed:
 #   git tag v0.2.0 && git push origin v0.2.0
 # Tags with a suffix (v0.2.0-rc.1) are published as pre-releases.
+# Each OS is built and tested on its own runner; checksums cover every file.
 
 on:
   push:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to (re)build and release, e.g. v0.1.0"
+        description: "Existing tag to (re)build and release, e.g. v0.2.0"
         required: true
 
 permissions:
@@ -20,15 +21,16 @@ concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
 jobs:
-  build:
+  macos:
     name: Build and test on macOS
     # Build on macOS so the darwin-specific code (system proxy, trust store,
     # browser paths) is tested natively and a universal binary can be made with lipo.
     runs-on: macos-latest
     timeout-minutes: 20
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -49,22 +51,14 @@ jobs:
         run: go test -count=1 ./...
 
       - name: Build
-        env:
-          CGO_ENABLED: "0"
         run: |
           VERSION="${TAG#v}"
-          LDFLAGS="-s -w -X main.version=${VERSION}"
-          mkdir -p dist
-          for arch in arm64 amd64; do
-            GOOS=darwin GOARCH=$arch go build -trimpath -ldflags "$LDFLAGS" \
-              -o "dist/pqc-checker-macos-$arch" ./cmd/pqc-checker
-          done
+          ./scripts/build.sh "$VERSION" darwin/arm64 darwin/amd64
           lipo -create -output dist/pqc-checker-macos-universal \
             dist/pqc-checker-macos-arm64 dist/pqc-checker-macos-amd64
           # Ad-hoc sign each binary (Apple Silicon refuses to run unsigned code).
           for f in dist/pqc-checker-macos-*; do codesign --force --sign - "$f"; done
           lipo -info dist/pqc-checker-macos-universal
-          "./dist/pqc-checker-macos-$(uname -m | sed 's/x86_64/amd64/')" -version
 
       - name: Smoke test (reads nothing, makes no connections)
         run: |
@@ -84,34 +78,130 @@ jobs:
             tar -czf "${pkg}.tar.gz" "$pkg"
             rm -rf "$pkg"
           done
-          shasum -a 256 -- *.tar.gz > SHA256SUMS.txt
-          cat SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v5
         with:
-          name: release-files
-          path: |
-            dist/*.tar.gz
-            dist/SHA256SUMS.txt
+          name: release-macos
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Build and test on Windows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Test natively (safefs, WinHTTP proxy/PAC, trust store, paths)
+        run: go test -count=1 ./...
+
+      - name: Build (with manifest, version info and icon)
+        run: ./scripts/build.sh "${TAG#v}" windows/amd64 windows/arm64
+
+      - name: Smoke test (reads nothing, makes no connections)
+        run: |
+          ./dist/pqc-checker-windows-amd64.exe -version
+          ./dist/pqc-checker-windows-amd64.exe -list-sources
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = "$env:TAG".TrimStart('v')
+          Set-Location dist
+          foreach ($arch in 'amd64', 'arm64') {
+            $pkg = "pqc-checker-$version-windows-$arch"
+            New-Item -ItemType Directory $pkg | Out-Null
+            Copy-Item "pqc-checker-windows-$arch.exe" "$pkg/pqc-checker.exe"
+            Copy-Item ../README.md, ../LICENSE $pkg
+            Compress-Archive -Path $pkg -DestinationPath "$pkg.zip"
+            Remove-Item -Recurse $pkg
+          }
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: release-windows
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Build and test on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Build
+        run: ./scripts/build.sh "${TAG#v}" linux/amd64 linux/arm64
+
+      - name: Smoke test (reads nothing, makes no connections)
+        run: |
+          ./dist/pqc-checker-linux-amd64 -version
+          ./dist/pqc-checker-linux-amd64 -list-sources
+
+      - name: Package
+        run: |
+          VERSION="${TAG#v}"
+          cd dist
+          for arch in amd64 arm64; do
+            pkg="pqc-checker-${VERSION}-linux-${arch}"
+            mkdir "$pkg"
+            cp "pqc-checker-linux-${arch}" "$pkg/pqc-checker"
+            cp ../README.md ../LICENSE "$pkg/"
+            tar -czf "${pkg}.tar.gz" "$pkg"
+            rm -rf "$pkg"
+          done
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: release-linux
+          path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 7
 
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [macos, windows, linux]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write   # needed only here, to create the release
     env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: release-files
+          pattern: release-*
+          merge-multiple: true
           path: dist
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum -- *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Create or update the release
         run: |
@@ -122,14 +212,24 @@ jobs:
           Checks the sites in your browser history for post-quantum (hybrid ML-KEM) TLS key exchange and writes an HTML report.
           Reads **only** browser history. It never reads cookies, passwords or other profile data. No admin rights needed.
 
-          ### Install (macOS)
+          ### Windows 10/11
+          Unzip \`pqc-checker-${VERSION}-windows-amd64.zip\` (\`-arm64\` for ARM PCs) and double-click \`pqc-checker.exe\`, or run it from PowerShell.
+          The executable is not code-signed yet: if SmartScreen shows "Windows protected your PC", choose **More info → Run anyway**.
+          The report is saved to \`Documents\\PQC Checker Reports\`.
+
+          ### macOS
           \`\`\`bash
           tar -xzf pqc-checker-${VERSION}-macos-universal.tar.gz
           cd pqc-checker-${VERSION}-macos-universal
           xattr -d com.apple.quarantine pqc-checker 2>/dev/null || true   # binary is not notarized
           ./pqc-checker
           \`\`\`
-          The **universal** build runs on Apple Silicon and Intel Macs. Verify downloads with \`shasum -a 256 -c SHA256SUMS.txt\`.
+          The **universal** build runs on Apple Silicon and Intel Macs.
+
+          ### Linux
+          \`tar -xzf pqc-checker-${VERSION}-linux-amd64.tar.gz && ./pqc-checker-${VERSION}-linux-amd64/pqc-checker\`
+
+          Verify downloads with \`sha256sum -c SHA256SUMS.txt\` (macOS: \`shasum -a 256 -c\`; Windows: \`Get-FileHash\`).
           EOF
           )"
           prerelease=""

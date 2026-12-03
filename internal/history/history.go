@@ -1,5 +1,7 @@
-// Package history reads Chromium history databases (from the private temp
+// Package history reads browser history databases (from the private temp
 // copy made by safefs) and reduces them to a ranked list of hostnames.
+// Each browser engine has its own reader; all of them return the same
+// per-host aggregate so ranking, merging and reporting are engine-agnostic.
 //
 // Privacy: full URLs are read from the database only long enough to extract
 // the hostname; paths, query strings and page titles are never stored,
@@ -18,6 +20,26 @@ import (
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (no CGO)
 )
+
+// Engine identifies a browser engine family and its history format.
+type Engine string
+
+// Supported engines. Gecko (Firefox) and WebKit (Safari) readers are added in
+// later versions; Read returns an error for engines without a reader.
+const (
+	Chromium Engine = "chromium"
+)
+
+// Read dispatches to the reader for engine e. dbPath must be the private
+// temp copy made by safefs, never the browser's own file.
+func Read(e Engine, dbPath string, since time.Time) (map[string]*HostVisits, error) {
+	switch e {
+	case Chromium:
+		return ReadChromium(dbPath, since)
+	default:
+		return nil, fmt.Errorf("no history reader for browser engine %q", e)
+	}
+}
 
 // Chromium stores microseconds since 1601-01-01 UTC. The offset to the Unix
 // epoch is 11,644,473,600 seconds. (time.Duration can't span 1601→now, so

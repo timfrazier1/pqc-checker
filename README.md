@@ -1,4 +1,4 @@
-# PQC Checker 0.1.0
+# PQC Checker 0.2.0
 
 Checks the sites in your browser history for **post-quantum TLS key exchange**
 (hybrid ML-KEM, e.g. `X25519MLKEM768`) and produces an HTML report showing:
@@ -10,20 +10,38 @@ Checks the sites in your browser history for **post-quantum TLS key exchange**
   certificate details, internal vs external, TLS-inspection detection,
   and a "fix these first" list with remediation hints
 
-v1 supports **macOS** and **Chromium-based browsers**: Chrome (Stable/Beta/Dev/Canary),
-Edge (Stable/Beta/Dev), Brave, Arc, Vivaldi, Opera / Opera GX, Chromium.
+Runs on **Windows 10/11**, **macOS** and **Linux** (x64 and ARM64) and reads
+**Chromium-based browsers**:
+
+| Browser | Windows | macOS | Linux |
+|---|---|---|---|
+| Chrome (Stable/Beta/Dev/Canary) | ✓ | ✓ | ✓ (no Canary) |
+| Edge (Stable/Beta/Dev/Canary) | ✓ | ✓ | ✓ (no Canary) |
+| Brave, Vivaldi, Opera, Chromium | ✓ (+ Opera GX) | ✓ (+ Opera GX) | ✓ (incl. Flatpak/Snap) |
+| Arc | ✓ (Microsoft Store package) | ✓ | |
+
+Firefox, Safari (opt-in), Island and Prisma Access Browser are planned.
 
 ## Run it (no admin needed)
 
+**Windows:** unzip the release and double-click `pqc-checker.exe`, or run it from
+PowerShell (`.\pqc-checker.exe -h` for options). The window stays open until you
+press Enter. It isn't code-signed yet, so SmartScreen may say "Windows protected
+your PC": choose **More info → Run anyway**. The report is saved in
+`Documents\PQC Checker Reports\`.
+
+**macOS:**
+
 ```bash
-chmod +x pqc-checker-macos-arm64                       # once
-xattr -d com.apple.quarantine pqc-checker-macos-arm64  # once, if macOS blocks the download
-./pqc-checker-macos-arm64
+tar -xzf pqc-checker-<version>-macos-universal.tar.gz && cd pqc-checker-<version>-macos-universal
+xattr -d com.apple.quarantine pqc-checker 2>/dev/null   # once: the binary is not notarized
+./pqc-checker
 ```
 
-The report opens in your browser when the run finishes. It is saved in `~/PQC Checker Reports/`.
+**Linux:** `./pqc-checker` from the extracted `.tar.gz`.
 
-Use `pqc-checker-macos-amd64` on Intel Macs.
+The report opens in your browser when the run finishes. On macOS and Linux it is
+saved in `~/PQC Checker Reports/`.
 
 ### Common options
 
@@ -33,11 +51,12 @@ Use `pqc-checker-macos-amd64` on Intel Macs.
 | `-top N` | 300 | evaluate the N most-visited hosts (0 = all) |
 | `-policy hybrid\|cnsa2` | hybrid | what counts as compliant (`cnsa2` = ML-KEM-1024 only) |
 | `-internal-suffix a.com,b.net` | | extra domains to treat as internal |
+| `-auto-internal=false` | on | don't treat this computer's DNS search suffixes as internal |
 | `-exclude "*.ads.com,tracker.io"` | | hosts to skip |
-| `-browsers chrome,edge` | all | limit browsers (`chrome`, `edge`, `brave`, `arc`, `vivaldi`, `opera`, `chromium`, or full names) |
-| `-proxy auto\|none\|http://h:p` | auto | `auto` = `$HTTPS_PROXY`, then macOS system proxy |
+| `-browsers chrome,edge` | all | limit browsers by family (`chrome`, `edge`, `brave`, `arc`, `vivaldi`, `opera`, `chromium`) or full name (`"edge beta"`) |
+| `-proxy auto\|none\|http://h:p` | auto | `auto` = `$HTTPS_PROXY`, then the system proxy (see below) |
 | `-json`, `-csv` | off | also write JSON / CSV next to the HTML |
-| `-out DIR` | `~/PQC Checker Reports` | report folder |
+| `-out DIR` | `Documents\PQC Checker Reports` (Windows), `~/PQC Checker Reports` | report folder |
 | `-open=false` | | don't open the report |
 | `-list-sources` | | show exactly which files would be read, then exit (reads nothing) |
 | `-no-probe` | | list hosts only, no network connections |
@@ -46,21 +65,41 @@ Use `pqc-checker-macos-amd64` on Intel Macs.
 ## Least privilege, by design
 
 - **Reads only `History`.** `internal/safefs` is the only code allowed to open
-  browser-profile files. It accepts only files named `History` inside your
-  home folder (no symlinks) and rejects `Cookies`, `Login Data`, `Web Data`,
+  browser-profile files. It accepts only plain files named `History` inside your
+  own folders (home, plus your AppData folders on Windows if they are redirected;
+  no symlinks, junctions or NTFS streams) and rejects `Cookies`, `Login Data`, `Web Data`,
   `Local State`, `Preferences`, session files and similar. A test plus a
   source-scanning build gate (`internal/safefs/gate_test.go`) fail the build
   if any other code references those files.
 - **Read-only copy.** The history file is copied into a private temp folder (0700),
   opened with SQLite `mode=ro&immutable=1`, and deleted as soon as it has been
-  read. The browser's own file is never modified.
+  read. The browser's own file is never modified. On Windows, if a running
+  browser has the file locked, the copy is retried briefly; if it is still
+  locked, that profile is reported as "close the browser and run again" (no
+  Volume Shadow Copy, which would need admin).
 - **Minimal data.** Only URL → hostname, visit count and last-visit time are
   read. Page titles and URL paths are never stored. Reports contain no username,
   computer name or file paths.
 - **Handshake only.** For each site it does up to four TLS handshakes. No HTTP request is
   sent, there are no cookies or credentials, and each connection closes after the handshake.
-- **No admin, no installer, no telemetry.** Runs as you. It writes only to the
-  report folder. The only outside program it runs is `/usr/sbin/scutil --proxy`, read-only.
+- **No admin, no installer, no telemetry.** Runs as you (`asInvoker` manifest on
+  Windows). It writes only to the report folder. Read-only OS lookups: on macOS
+  `/usr/sbin/scutil --proxy` and `--dns`; on Windows the user's Internet Options
+  (WinHTTP), the DNS suffix search list and the Documents folder location.
+
+## Proxies and internal sites
+
+- **macOS:** system HTTPS proxy and exceptions. A PAC file is detected but not
+  evaluated; use `-proxy http://host:port` in PAC-only environments.
+- **Windows:** the user's Internet Options. **PAC files and WPAD auto-detection
+  are evaluated per site by Windows itself** (WinHTTP), so each site goes
+  through the same proxy the browser would use (including `DIRECT`). If the PAC
+  can't be loaded, the static proxy and bypass list apply.
+- **Linux:** `$HTTPS_PROXY` / `$NO_PROXY`, or `-proxy`.
+- **Internal sites** are private IPs, single-label names, built-in private
+  suffixes (`.corp`, `.local`, …), `-internal-suffix`, and (unless
+  `-auto-internal=false`) this computer's DNS search suffixes, e.g. the
+  domain a corporate laptop is joined to.
 
 ## How sites are tested
 
@@ -75,7 +114,8 @@ Verdicts: **PQC used**, **PQC supported, not preferred**, **Classical only**,
 **Legacy TLS (≤ 1.2)**, **Breaks with PQC offer**, **Inspected by proxy**, **Unreachable**.
 
 **TLS inspection.** Each certificate is checked against bundled public roots
-(Mozilla) and the macOS trust store. If a public site's certificate chains only
+(Mozilla) and the operating system's trust store (macOS Keychain, Windows
+certificate store including Group Policy/Intune roots, Linux system bundle). If a public site's certificate chains only
 to a locally installed CA, an inspection proxy (Zscaler, Palo Alto, Netskope,
 etc.) answered instead of the site. That site is marked *Inspected* because
 the result describes the proxy, not the site.
@@ -89,18 +129,23 @@ Requires Go 1.27+ (Go 1.26 has the hybrid groups but not `MLKEM1024`).
 
 ```bash
 go test ./...
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=0.1.0" \
-  -o dist/pqc-checker-macos-arm64 ./cmd/pqc-checker
+./scripts/build.sh 0.2.0                         # all targets into dist/
+./scripts/build.sh 0.2.0 windows/amd64           # or just some
 ```
+
+Windows builds embed a manifest (`asInvoker`, long-path aware), version
+information and an icon, generated with `go-winres` from `cmd/pqc-checker/winres/`.
 
 Layout:
 
 ```
 cmd/pqc-checker/     CLI and orchestration
 internal/safefs/     the only opener of browser files (allowlist + build gate)
-internal/browsers/   Chromium profile discovery (macOS; Linux for dev)
+internal/browsers/   per-OS browser catalog (catalog.go) + profile discovery
+internal/platform/   OS facts: user folders, report folder, DNS suffixes, console
 internal/history/    History DB → ranked hostnames (no URLs/titles kept)
-internal/probe/      TLS probes, ServerHello/HRR wire parser, proxy/CONNECT
+internal/probe/      TLS probes, ServerHello/HRR wire parser, proxy/CONNECT,
+                     Windows WinHTTP PAC/WPAD resolver
 internal/trust/      public-vs-OS trust → public / internal-pki / intercepted
 internal/classify/   verdicts, compliance policy, priority, hints, internal tagging
 internal/scan/       concurrent per-host pipeline (+ integration tests with local TLS servers)
@@ -108,22 +153,25 @@ internal/report/     self-contained HTML (no external resources), JSON, CSV
 ```
 
 Dependencies: `modernc.org/sqlite` (pure-Go SQLite) and
-`golang.org/x/crypto/x509roots/fallback` (Mozilla root bundle). Everything else is the Go standard library.
+`golang.org/x/crypto/x509roots/fallback` (Mozilla root bundle), plus
+`golang.org/x/sys` for the Windows API calls. Everything else is the Go standard library.
 
 ## Releases and CI
 
 - **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and on pull requests. It checks gofmt,
-  runs vet (Linux and macOS targets) and the tests (including the least-privilege safety gate) with `-race`,
-  then govulncheck, then cross-compiles the macOS binaries.
+  runs vet for every target OS and the tests (including the least-privilege safety gate) with `-race`,
+  then govulncheck, then cross-compiles all targets. The suite also runs **natively on Windows and
+  macOS runners** (WinHTTP PAC evaluation, Windows file semantics, trust stores, browser paths).
 - **Release** (`.github/workflows/release.yml`) runs when a version tag is pushed:
 
   ```bash
   git tag v0.2.0 && git push origin v0.2.0      # use v0.2.0-rc.1 for a pre-release
   ```
 
-  On a macOS runner it tests natively, builds arm64, amd64 and **universal** binaries
-  (ad-hoc signed), smoke-tests them, packages each as a `.tar.gz` with README and
-  LICENSE, writes `SHA256SUMS.txt`, and publishes a GitHub Release. You can also
+  Each OS is tested and built on its own runner: macOS arm64/amd64/**universal**
+  (ad-hoc signed) `.tar.gz`, Windows amd64/arm64 `.zip`, Linux amd64/arm64 `.tar.gz`,
+  each with README and LICENSE and smoke-tested. One `SHA256SUMS.txt` covers every
+  file, and a GitHub Release is published. You can also
   re-run it for an existing tag from the Actions tab ("Run workflow").
 - **Dependabot** checks Go modules and GitHub Actions weekly.
 
