@@ -1,0 +1,146 @@
+name: Release
+
+# Publishes a GitHub Release when a version tag is pushed:
+#   git tag v0.2.0 && git push origin v0.2.0
+# Tags with a suffix (v0.2.0-rc.1) are published as pre-releases.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build and release, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and test on macOS
+    # Build on macOS so the darwin-specific code (system proxy, trust store,
+    # browser paths) is tested natively and a universal binary can be made with lipo.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Validate tag
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a semantic version like v1.2.3"; exit 1
+          fi
+
+      - name: Test (includes the least-privilege safety gate)
+        run: go test -count=1 ./...
+
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          VERSION="${TAG#v}"
+          LDFLAGS="-s -w -X main.version=${VERSION}"
+          mkdir -p dist
+          for arch in arm64 amd64; do
+            GOOS=darwin GOARCH=$arch go build -trimpath -ldflags "$LDFLAGS" \
+              -o "dist/pqc-checker-macos-$arch" ./cmd/pqc-checker
+          done
+          lipo -create -output dist/pqc-checker-macos-universal \
+            dist/pqc-checker-macos-arm64 dist/pqc-checker-macos-amd64
+          # Ad-hoc sign each binary (Apple Silicon refuses to run unsigned code).
+          for f in dist/pqc-checker-macos-*; do codesign --force --sign - "$f"; done
+          lipo -info dist/pqc-checker-macos-universal
+          "./dist/pqc-checker-macos-$(uname -m | sed 's/x86_64/amd64/')" -version
+
+      - name: Smoke test (reads nothing, makes no connections)
+        run: |
+          ./dist/pqc-checker-macos-universal -version
+          ./dist/pqc-checker-macos-universal -list-sources
+
+      - name: Package
+        run: |
+          VERSION="${TAG#v}"
+          cd dist
+          for variant in universal arm64 amd64; do
+            pkg="pqc-checker-${VERSION}-macos-${variant}"
+            mkdir "$pkg"
+            cp "pqc-checker-macos-${variant}" "$pkg/pqc-checker"
+            cp ../README.md ../LICENSE "$pkg/"
+            # tar keeps the executable bit; a bare binary download loses it.
+            tar -czf "${pkg}.tar.gz" "$pkg"
+            rm -rf "$pkg"
+          done
+          shasum -a 256 -- *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: release-files
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # needed only here, to create the release
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: release-files
+          path: dist
+
+      - name: Create or update the release
+        run: |
+          VERSION="${TAG#v}"
+          notes="$(cat <<EOF
+          ## PQC Checker ${VERSION}
+
+          Checks the sites in your browser history for post-quantum (hybrid ML-KEM) TLS key exchange and writes an HTML report.
+          Reads **only** browser history. It never reads cookies, passwords or other profile data. No admin rights needed.
+
+          ### Install (macOS)
+          \`\`\`bash
+          tar -xzf pqc-checker-${VERSION}-macos-universal.tar.gz
+          cd pqc-checker-${VERSION}-macos-universal
+          xattr -d com.apple.quarantine pqc-checker 2>/dev/null || true   # binary is not notarized
+          ./pqc-checker
+          \`\`\`
+          The **universal** build runs on Apple Silicon and Intel Macs. Verify downloads with \`shasum -a 256 -c SHA256SUMS.txt\`.
+          EOF
+          )"
+          prerelease=""
+          [[ "$TAG" == *-* ]] && prerelease="--prerelease"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "PQC Checker ${VERSION}" \
+              --notes "$notes" \
+              --generate-notes \
+              --verify-tag \
+              $prerelease
+          fi

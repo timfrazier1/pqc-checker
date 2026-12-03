@@ -110,6 +110,23 @@ internal/report/     self-contained HTML (no external resources), JSON, CSV
 Dependencies: `modernc.org/sqlite` (pure-Go SQLite) and
 `golang.org/x/crypto/x509roots/fallback` (Mozilla root bundle). Everything else is the Go standard library.
 
+## Releases and CI
+
+- **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and on pull requests. It checks gofmt,
+  runs vet (Linux and macOS targets) and the tests (including the least-privilege safety gate) with `-race`,
+  then govulncheck, then cross-compiles the macOS binaries.
+- **Release** (`.github/workflows/release.yml`) runs when a version tag is pushed:
+
+  ```bash
+  git tag v0.2.0 && git push origin v0.2.0      # use v0.2.0-rc.1 for a pre-release
+  ```
+
+  On a macOS runner it tests natively, builds arm64, amd64 and **universal** binaries
+  (ad-hoc signed), smoke-tests them, packages each as a `.tar.gz` with README and
+  LICENSE, writes `SHA256SUMS.txt`, and publishes a GitHub Release. You can also
+  re-run it for an existing tag from the Actions tab ("Run workflow").
+- **Dependabot** checks Go modules and GitHub Actions weekly.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
