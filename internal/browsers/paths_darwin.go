@@ -18,8 +18,13 @@ func Known(home string) []Browser {
 		{Name: "Brave", UserDataDir: filepath.Join(as, "BraveSoftware", "Brave-Browser")},
 		{Name: "Arc", UserDataDir: filepath.Join(as, "Arc", "User Data")},
 		{Name: "Vivaldi", UserDataDir: filepath.Join(as, "Vivaldi")},
-		{Name: "Opera", UserDataDir: filepath.Join(as, "com.operasoftware.Opera"), Flat: true},
-		{Name: "Opera GX", UserDataDir: filepath.Join(as, "com.operasoftware.OperaGX"), Flat: true},
+		{Name: "Opera", UserDataDir: filepath.Join(as, "com.operasoftware.Opera"), Layout: Flat},
+		{Name: "Opera GX", UserDataDir: filepath.Join(as, "com.operasoftware.OperaGX"), Layout: Flat},
 		{Name: "Chromium", UserDataDir: filepath.Join(as, "Chromium")},
+		// Island Enterprise Browser (Chromium-based). Data lives in
+		// ~/Library/Application Support/Island; accept a flat History or
+		// per-profile folders there, and a nested "User Data" folder.
+		{Name: "Island", UserDataDir: filepath.Join(as, "Island"), Layout: Either},
+		{Name: "Island", UserDataDir: filepath.Join(as, "Island", "User Data"), Layout: Profiles},
 	}
 }

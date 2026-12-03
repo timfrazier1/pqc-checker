@@ -15,7 +15,7 @@ func Known(home string) []Browser {
 		{Name: "Microsoft Edge", UserDataDir: filepath.Join(cfg, "microsoft-edge")},
 		{Name: "Brave", UserDataDir: filepath.Join(cfg, "BraveSoftware", "Brave-Browser")},
 		{Name: "Vivaldi", UserDataDir: filepath.Join(cfg, "vivaldi")},
-		{Name: "Opera", UserDataDir: filepath.Join(cfg, "opera"), Flat: true},
+		{Name: "Opera", UserDataDir: filepath.Join(cfg, "opera"), Layout: Flat},
 		{Name: "Chromium", UserDataDir: filepath.Join(cfg, "chromium")},
 	}
 }

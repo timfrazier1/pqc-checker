@@ -80,3 +80,11 @@ func TestOutsideRootAndSymlinkRejected(t *testing.T) {
 		t.Errorf("relative path: got %v", err)
 	}
 }
+
+func TestRedactRemovesHome(t *testing.T) {
+	AllowedRoot = "/Users/tim"
+	got := Redact("open /Users/tim/Library/Application Support/Island/Default/History: operation not permitted")
+	if got != "open ~/Library/Application Support/Island/Default/History: operation not permitted" {
+		t.Fatalf("got %q", got)
+	}
+}
