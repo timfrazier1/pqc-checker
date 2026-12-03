@@ -96,7 +96,8 @@ func TestFamilyFilter(t *testing.T) {
 }
 
 func TestCatalogsAreWellFormed(t *testing.T) {
-	env := Env{Home: "/h", LocalAppData: "/h/AppData/Local", RoamingAppData: "/h/AppData/Roaming"}
+	h := t.TempDir()
+	env := Env{Home: h, LocalAppData: filepath.Join(h, "AppData", "Local"), RoamingAppData: filepath.Join(h, "AppData", "Roaming")}
 	for name, cat := range map[string][]Browser{
 		"darwin": CatalogDarwin(env), "windows": CatalogWindows(env), "linux": CatalogLinux(env),
 	} {
@@ -113,7 +114,7 @@ func TestCatalogsAreWellFormed(t *testing.T) {
 				t.Errorf("%s: %s has no history file for engine %q", name, b.Name, b.Engine)
 			}
 			for _, d := range b.Dirs {
-				if !filepath.IsAbs(d) && !strings.HasPrefix(d, "/") {
+				if !filepath.IsAbs(d) {
 					t.Errorf("%s: relative dir %q", name, d)
 				}
 			}

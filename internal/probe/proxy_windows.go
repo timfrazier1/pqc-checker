@@ -116,6 +116,12 @@ func windowsProxyConfig(s IEProxySettings) (ProxyConfig, bool) {
 	pc := staticWinConfig(s.Proxy, s.Bypass)
 	if s.AutoDetect || s.AutoConfigURL != "" {
 		res, err := NewWinHTTPResolver(s.AutoDetect, s.AutoConfigURL)
+		if err == nil && !res.Available() {
+			// "Automatically detect settings" is on by default in Windows, but
+			// most networks publish no WPAD file: don't claim a PAC proxy.
+			res.Close()
+			err = errors.New("no PAC file found")
+		}
 		if err == nil {
 			pc.PerHost = res.Resolve
 			pc.PACURL = s.AutoConfigURL
@@ -184,6 +190,22 @@ func NewWinHTTPResolver(autoDetect bool, pacURL string) (*WinHTTPResolver, error
 		r.opts.AutoConfigURL = p
 	}
 	return r, nil
+}
+
+// Available runs PAC discovery once (WPAD lookup and/or PAC download) and
+// reports whether a PAC configuration could be loaded. The answer for the
+// test URL is cached like any other.
+func (r *WinHTTPResolver) Available() bool {
+	_, err := r.Resolve("www.example.com", 443)
+	if err != nil {
+		// Any failure here (no WPAD, PAC download/script error, timeout)
+		// disables per-site evaluation so a broken PAC can't slow every probe.
+		r.mu.Lock()
+		r.unavailable = err
+		r.mu.Unlock()
+		return false
+	}
+	return true
 }
 
 // Close releases the WinHTTP session.

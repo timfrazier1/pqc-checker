@@ -59,3 +59,19 @@ func TestReadIEProxySettings(t *testing.T) {
 	}
 	t.Logf("DetectProxy(auto) = %s", pc.Display)
 }
+
+// With "Automatically detect settings" on and no WPAD server (the CI
+// runner's default), no PAC proxy may be claimed.
+func TestAutoDetectWithoutWPADFallsBack(t *testing.T) {
+	pc, ok := windowsProxyConfig(IEProxySettings{AutoDetect: true})
+	if ok && pc.PerHost != nil {
+		t.Skipf("this network publishes WPAD: %s", pc.Display)
+	}
+	if ok {
+		t.Fatalf("auto-detect without WPAD produced a proxy: %s", pc.Display)
+	}
+	pc, ok = windowsProxyConfig(IEProxySettings{AutoDetect: true, Proxy: "proxy.corp.example:3128"})
+	if !ok || pc.PerHost != nil || pc.URL == nil || pc.URL.Host != "proxy.corp.example:3128" {
+		t.Fatalf("static proxy not used after failed WPAD: %+v", pc)
+	}
+}
