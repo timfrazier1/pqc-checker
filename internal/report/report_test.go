@@ -188,3 +188,60 @@ func TestCSVFormulaInjectionNeutralised(t *testing.T) {
 		t.Errorf("formula not neutralised: %q", rows[1][19])
 	}
 }
+
+// gentleSplitData is the sample as a two-step run at the gentle pace: only
+// the probes the verdict needs are present.
+func gentleSplitData() Data {
+	d := sampleData()
+	for i := range d.Results {
+		r := &d.Results[i]
+		a := r.Probes[probe.KindBrowser]
+		delete(r.Probes, probe.KindCNSA)
+		if a != nil && a.OK {
+			delete(r.Probes, probe.KindClassical)
+			if a.PQ || a.VersionNum < tls.VersionTLS13 {
+				delete(r.Probes, probe.KindPQOnly)
+			}
+		}
+		flat := map[probe.Kind]probe.Result{}
+		for k, p := range r.Probes {
+			flat[k] = *p
+		}
+		r.Assessment = classify.Assess(flat, r.Trust.Status, classify.PolicyHybrid)
+	}
+	m := d.Meta
+	m.Mode, m.CollectedAt, m.CollectedOn = "split", m.GeneratedAt.Add(-20*time.Minute), "darwin/arm64"
+	m.Platform = "linux/amd64"
+	m.PaceName = "gentle"
+	m.Pace = "gentle: 4 sites at a time, up to 3 new connections/s, one site per domain at a time (1s apart), only the probes each verdict needs"
+	m.SkippedInternal = 3
+	return New(m, d.Results)
+}
+
+func TestGentleSplitReport(t *testing.T) {
+	full, gentle := sampleData(), gentleSplitData()
+	untested := 0
+	for i, r := range gentle.Results {
+		if r.Assessment.Verdict != full.Results[i].Assessment.Verdict {
+			t.Errorf("%s: verdict %s at gentle pace, %s with all probes", r.Host, r.Assessment.Verdict, full.Results[i].Assessment.Verdict)
+		}
+		if r.Assessment.CNSAUntested {
+			untested++
+		}
+	}
+	if untested == 0 {
+		t.Error("no CNSA 'not tested' results in the gentle sample")
+	}
+	var buf bytes.Buffer
+	if err := WriteHTML(&buf, gentle); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"mode":"split"`, `"cnsaUntested":true`, `"paceName":"gentle"`, `"collectedOn":"darwin/arm64"`, `cnsaCell`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("report lacks %s", want)
+		}
+	}
+	if path := os.Getenv("PQC_SAMPLE_OUT_SPLIT"); path != "" {
+		_ = os.WriteFile(path, buf.Bytes(), 0o644)
+	}
+}

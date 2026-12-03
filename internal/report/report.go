@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"pqc-checker/internal/classify"
+	"pqc-checker/internal/hostlist"
 	"pqc-checker/internal/probe"
 	"pqc-checker/internal/scan"
 )
@@ -25,13 +26,9 @@ import (
 //go:embed template.html
 var pageTemplate string
 
-// SourceSummary describes one browser profile that was read.
-type SourceSummary struct {
-	Label  string `json:"label"`
-	Hosts  int    `json:"hosts"` // unique hosts in window from this profile
-	Error  string `json:"error,omitempty"`
-	Denied bool   `json:"denied,omitempty"` // blocked by OS privacy protection
-}
+// SourceSummary describes one browser profile that was read. It is the same
+// record collect writes to its host file.
+type SourceSummary = hostlist.Source
 
 // Meta is report-level information.
 type Meta struct {
@@ -55,6 +52,18 @@ type Meta struct {
 	DurationSec      float64           `json:"durationSec"`
 	ProbesEnabled    bool              `json:"probesEnabled"`
 	Labels           map[string]string `json:"labels"`
+
+	// Pace used for the scan (name and one-line description).
+	PaceName string `json:"paceName,omitempty"`
+	Pace     string `json:"pace,omitempty"`
+	// Mode is "one-step" (collect and scan in one run) or "split"
+	// (`collect` then `scan`). For split runs, CollectedAt/CollectedOn
+	// describe the collect step; GeneratedAt and Platform describe the scan.
+	Mode            string    `json:"mode,omitempty"`
+	CollectedAt     time.Time `json:"collectedAt,omitempty"`
+	CollectedOn     string    `json:"collectedOn,omitempty"`
+	InputText       bool      `json:"inputText,omitempty"` // scan input was a plain-text host list
+	SkippedInternal int       `json:"skippedInternal,omitempty"`
 }
 
 // Data is the full report payload (also the JSON output).

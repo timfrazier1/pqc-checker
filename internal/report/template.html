@@ -251,12 +251,14 @@ var VERDICTS = [
   {k:'legacy-tls',        cls:'critical', icon:'‼'},
   {k:'pq-breaks',         cls:'critical', icon:'⚡'},
   {k:'inspected',         cls:'neutral',  icon:'?'},
-  {k:'unreachable',       cls:'muted',    icon:'–'}
+  {k:'unreachable',       cls:'muted',    icon:'–'},
+  {k:'not-tested',        cls:'muted',    icon:'·'}
 ];
 var VBY = {}; VERDICTS.forEach(function(v,i){ v.order=i; v.label=(M.labels||{})[v.k]||v.k; VBY[v.k]=v; });
 var COLOR = {good:'var(--good)',warning:'var(--warning)',serious:'var(--serious)',critical:'var(--critical)',neutral:'var(--neutral)',muted:'var(--muted)'};
 function vinfo(k){ return VBY[k] || {k:k,cls:'muted',icon:'?',label:k,order:99}; }
 function pill(k){ var v=vinfo(k); return '<span class="pill"><span class="ic '+v.cls+'" aria-hidden="true">'+v.icon+'</span>'+esc(v.label)+'</span>'; }
+function cnsaCell(as, naCond){ if(!naCond && as.cnsaUntested) return '<span class="na" title="Not tested at this pace. Use -policy cnsa2 or -pace fast.">not tested</span>'; return yesno(as.cnsa2, naCond); }
 function yesno(b, naCond){ if(naCond) return '<span class="na">n/a</span>'; return b? '<span class="yes">✓ Yes</span>' : '<span class="no">✕ No</span>'; }
 
 // ---------- tooltip ----------
@@ -292,27 +294,35 @@ var policyName = M.policy==='cnsa2' ? 'CNSA 2.0 (ML-KEM-1024 only)' : 'Hybrid ML
 
 function osName(p){ var o=String(p||'').split('/'); var n={darwin:'macOS',windows:'Windows',linux:'Linux'}[o[0]]||o[0]; var a={amd64:'x64',arm64:'ARM64'}[o[1]]||o[1]||''; return n+(a?' ('+a+')':''); }
 // ---------- header ----------
+var split = M.mode==='split';
 $('meta').innerHTML = [
-  'Generated '+esc(fmtDT(M.generatedAt)),
+  (split?'Scanned ':'Generated ')+esc(fmtDT(M.generatedAt))
+].concat(M.inputText ? ['Input: host list'] : [
   'Last '+esc(M.lookbackDays)+' days',
-  'Top '+esc(M.topN>0?M.topN:'all')+' sites',
+  'Top '+esc(M.topN>0?M.topN:'all')+' sites'
+]).concat(split && M.collectedOn ? ['History collected '+esc(fmtDT(M.collectedAt))+' on '+esc(osName(M.collectedOn))] : []).concat([
   'Policy: '+esc(policyName),
   'Network: '+esc(trunc(M.proxy,70)),
-  'OS: '+esc(osName(M.platform))
-].concat((M.internalSuffixes||[]).length ? ['Internal domains: '+esc(trunc(M.internalSuffixes.join(', '),60))] : []).map(function(s){return '<span class="chip">'+s+'</span>';}).join('');
+  (split?'Scanned from: ':'OS: ')+esc(osName(M.platform))
+]).concat(M.paceName ? ['<span title="'+esc(M.pace)+'">Pace: '+esc(M.paceName)+'</span>'] : []).concat((M.internalSuffixes||[]).length ? ['Internal domains: '+esc(trunc(M.internalSuffixes.join(', '),60))] : []).map(function(s){return '<span class="chip">'+s+'</span>';}).join('');
 
 if(!N){
   var nr = (M.sources||[]).filter(function(x){return x.error;}).map(function(x){return x.label;});
-  $('headline').innerHTML = '<b>No sites to evaluate.</b><span class="small">No https/http history was found in the last '+esc(M.lookbackDays)+' days for the browsers checked.'+(nr.length?' Could not read: '+esc(nr.join(', '))+'.':'')+'</span>';
+  $('headline').innerHTML = M.inputText ? '<b>No sites to evaluate.</b><span class="small">The host list had no usable entries.</span>' :
+    '<b>No sites to evaluate.</b><span class="small">No https/http history was found in the last '+esc(M.lookbackDays)+' days for the browsers checked.'+(nr.length?' Could not read: '+esc(nr.join(', '))+'.':'')+'</span>';
 } else {
   var hl = '<b>'+used+' of '+measured+'</b> sites measured directly negotiated post-quantum key exchange'+
     ' ('+pct(used,measured)+'%). <b>'+needAttention+'</b> need attention.';
   var sm = [];
   if(counts['inspected']) sm.push(counts['inspected']+' site'+(counts['inspected']>1?'s were':' was')+' answered by a TLS inspection proxy, so the real site could not be measured from this network.');
   if(counts['unreachable']) sm.push(counts['unreachable']+' could not be reached.');
+  if(counts['not-tested']) sm.push(counts['not-tested']+' were not tested.');
+  if(M.skippedInternal) sm.push(M.skippedInternal+' internal site'+(M.skippedInternal>1?'s were':' was')+' skipped (-skip-internal).');
   var notRead = (M.sources||[]).filter(function(x){return x.error;});
   if(notRead.length) sm.push('Not included: '+notRead.map(function(x){return x.label+(x.denied?' (blocked by '+(String(M.platform).indexOf('darwin')===0?'macOS privacy protection':'the OS')+')':'');}).join(', ')+' – see "Browsers and profiles read".');
-  sm.push(N+' of '+M.totalUnique+' unique sites in your history were evaluated'+(M.truncated? ' (limited to the top '+M.topN+')':'')+'.');
+  if(M.inputText) sm.push(N+' sites from the host list were evaluated.');
+  else sm.push(N+' of '+M.totalUnique+' unique sites in your history were evaluated'+(M.truncated? ' (limited to the top '+M.topN+')':'')+'.');
+  if(split) sm.push('History was read in a separate step; inspection results and internal reachability reflect the network of the computer that ran the scan.');
   $('headline').innerHTML = hl + '<span class="small">'+esc(sm.join(' '))+'</span>';
 }
 
@@ -348,7 +358,7 @@ $('kpis').innerHTML = [
   });
   s += '</svg>';
   $('verdictBar').innerHTML = s;
-  $('verdictLegend').innerHTML = VERDICTS.map(function(v){
+  $('verdictLegend').innerHTML = VERDICTS.filter(function(v){return v.k!=='not-tested' || counts[v.k];}).map(function(v){
     return '<span class="it"><span class="ic '+v.cls+'" aria-hidden="true">'+v.icon+'</span>'+esc(v.label)+' <span class="n">'+counts[v.k]+' · '+pct(counts[v.k],N)+'%</span></span>';
   }).join('');
   bindTips($('verdictBar'));
@@ -381,7 +391,7 @@ function hbars(el, items, opts){
 }
 
 (function(){
-  var bad = R.filter(function(r){ var v=r.assessment.verdict; return v!=='pqc' && v!=='unreachable'; })
+  var bad = R.filter(function(r){ var v=r.assessment.verdict; return v!=='pqc' && v!=='unreachable' && v!=='not-tested'; })
     .sort(function(a,b){ return b.visits-a.visits; }).slice(0,15);
   hbars($('topBad'), bad.map(function(r){ var v=vinfo(r.assessment.verdict);
     return {label:r.host, host:r.host, v:r.visits, color:COLOR[v.cls],
@@ -453,7 +463,7 @@ function render(){
   var h = '';
   rows.forEach(function(r){
     var a=r.probes&&r.probes.browser||{}, as=r.assessment, c=r.trust&&r.trust.cert;
-    var unreach = as.verdict==='unreachable';
+    var unreach = as.verdict==='unreachable' || as.verdict==='not-tested';
     var proxied = as.measured==='proxy';
     var grp = a.ok && a.group ? '<span class="mono">'+esc(a.group)+'</span>'+(a.hrr?'<span class="tag" title="HelloRetryRequest">HRR</span>':'') : '<span class="na">–</span>';
     var open = !!state.open[r.host+':'+r.port];
@@ -464,7 +474,7 @@ function render(){
       '<td>'+pill(as.verdict)+'</td>'+
       '<td>'+(proxied? '<span class="na" title="Measured the inspection proxy, not the site">proxy '+(as.usedPqc?'✓':'✕')+'</span>' : yesno(as.usedPqc, unreach))+'</td>'+
       '<td>'+(proxied? '<span class="na">unknown</span>' : yesno(as.supportsPqc, unreach))+'</td>'+
-      '<td>'+(proxied? '<span class="na">unknown</span>' : yesno(as.cnsa2, unreach))+'</td>'+
+      '<td>'+(proxied? '<span class="na">unknown</span>' : cnsaCell(as, unreach))+'</td>'+
       '<td>'+grp+'</td>'+
       '<td>'+esc(a.version|| (unreach?'':'–'))+'</td>'+
       '<td class="iss" title="'+esc(c?c.issuer:'')+'">'+esc(c?c.issuer:'')+'</td>'+
@@ -499,7 +509,7 @@ function detail(r){
       '<dt>Expires</dt><dd>'+esc(fmtDateLong(c.notAfter))+' ('+esc(c.daysLeft)+' days)</dd>':'')+
     '<dt>Network</dt><dd>'+(r.internal?'Internal – '+esc(r.internalReason):'External')+'</dd>'+
     '<dt>Seen in</dt><dd>'+esc((r.sources||[]).join(', '))+'</dd>'+
-    '<dt>Visits</dt><dd>'+r.visits+' in the last '+esc(M.lookbackDays)+' days; last '+esc(fmtDT(r.lastVisit))+'</dd>'+
+    (M.inputText ? '<dt>Source</dt><dd>Host list</dd>' : '<dt>Visits</dt><dd>'+r.visits+' in the last '+esc(M.lookbackDays)+' days; last '+esc(fmtDT(r.lastVisit))+'</dd>')+
     '</dl>';
   var notes = (as.notes||[]).map(function(n){return '<li>'+esc(n)+'</li>';}).join('');
   return '<div class="dgrid"><div><h4>Handshakes</h4><table class="ptable"><thead><tr><th>Probe</th><th>Result</th><th>Group</th><th>TLS</th><th>Cipher</th><th class="num">Time</th></tr></thead><tbody>'+pr+'</tbody></table>'+
@@ -546,7 +556,7 @@ $('csvBtn').addEventListener('click',function(){
 // ---------- sources ----------
 (function(){
   var src = M.sources||[];
-  if(!src.length){ $('sources').innerHTML='<div class="empty">No supported browser profiles were found.</div>'; return; }
+  if(!src.length){ $('sources').innerHTML='<div class="empty">'+(M.inputText?'The sites came from a host list, not from browser history.':'No supported browser profiles were found.')+'</div>'; return; }
   var by = {}; R.forEach(function(r){ (r.sources||[]).forEach(function(s){ by[s]=by[s]||{n:0,pqc:0,bad:0}; by[s].n++; if(r.assessment.verdict==='pqc') by[s].pqc++; if(r.assessment.severity>=2) by[s].bad++; }); });
   $('sources').innerHTML = '<div class="tablewrap"><table><thead><tr><th>Browser · profile</th><th class="num">Sites in window</th><th class="num">Evaluated</th><th class="num">PQC used</th><th class="num">Need attention</th></tr></thead><tbody>'+
     src.map(function(s){ var b=by[s.label]||{n:0,pqc:0,bad:0};
@@ -556,7 +566,8 @@ $('csvBtn').addEventListener('click',function(){
 
 // ---------- methodology ----------
 $('method').innerHTML = [
-  '<h3>What was tested</h3><p>For every site in your recent browser history, PQC Checker performed up to four TLS handshakes from this computer. No web page was requested and no cookies or credentials were sent; each connection closed right after the handshake.</p>',
+  '<h3>What was tested</h3><p>For every site '+(M.inputText?'in the host list':'in your recent browser history')+', PQC Checker performed TLS handshakes from '+(split?'the computer that ran the scan':'this computer')+'. No web page was requested and no cookies or credentials were sent; each connection closed right after the handshake.</p>'+
+  (M.paceName ? '<p>Pace: <b>'+esc(M.paceName)+'</b> ('+esc(String(M.pace).replace(/^[^:]+:\s*/,''))+'). '+(String(M.pace).indexOf('all four probes')>=0 ? 'Every probe below ran on every reachable site.' : 'Only the probes each verdict needs ran: A always; B when A was classical TLS 1.3; B and D when A failed; C only with the CNSA 2.0 policy. Verdicts are the same as with all four probes; with the hybrid policy, CNSA support shows as "not tested".')+'</p>' : '')+
   '<ul><li><b>A · Browser-like:</b> offers X25519MLKEM768, X25519, P-256 and P-384 with the same key shares current Chrome and Edge send. The group the server picks is shown as <b>Key exchange</b> and drives <b>Used PQC</b>.</li>'+
   '<li><b>B · PQ-only:</b> offers only hybrid post-quantum groups (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024). Success means the site is <b>PQC compliant</b>: it supports post-quantum key exchange when asked.</li>'+
   '<li><b>C · CNSA 2.0:</b> offers only ML-KEM-1024-based groups.</li><li><b>D · Classical:</b> a baseline that shows whether the site works at all without post-quantum key shares.</li></ul>',
@@ -564,11 +575,12 @@ $('method').innerHTML = [
   '<h3>TLS inspection</h3><p>Every certificate was checked against a built-in list of public root CAs and against this computer\'s own trust store. A public site whose certificate only chains to a CA installed on this computer means a corporate TLS-inspection proxy answered. Those sites are marked <b>Inspected</b>: the result describes the proxy, not the site. To measure them, run PQC Checker on a network without inspection or ask for the proxy\'s server-side logs.</p>',
   '<h3>Certificates</h3><p>This report evaluates key exchange, which protects traffic against "harvest now, decrypt later". Certificate signatures in the public WebPKI are still classical (RSA/ECDSA) everywhere today, so they are shown for information only.</p>',
   '<h3>Policy</h3><p>Current policy: <b>'+esc(policyName)+'</b>. Standards: RFC 10024 (hybrid ML-KEM groups for TLS 1.3), NIST FIPS 203 (ML-KEM). CNSA 2.0 requires ML-KEM-1024.</p>',
+  (split ? '<h3>Two-step run</h3><p>Browser history was read by <code>pqc-checker collect</code>'+(M.collectedOn?' on '+esc(osName(M.collectedOn))+' at '+esc(fmtDT(M.collectedAt)):'')+', which made no network connections. The sites were then tested by <code>pqc-checker scan</code>, which did not open any browser files.</p>' : '')+
   '<h3>Privacy</h3><p>Only the history database of each browser profile (<code>History</code> for Chromium-based browsers) was read, from a temporary copy that was deleted afterwards. Only hostnames, visit counts and dates are kept. Full URLs, page titles, cookies, passwords and other profile data were not read or stored. This report contains no username or computer name and stays on this computer.</p>'
 ].join('');
 
-$('foot').innerHTML = esc(M.tool)+' '+esc(M.version)+' · '+esc(M.platform)+' · scan took '+esc(Math.round(M.durationSec))+' s · '+
-  esc(M.skippedLocal)+' local and '+esc(M.skippedExcluded)+' excluded hosts skipped';
+$('foot').innerHTML = esc(M.tool)+' '+esc(M.version)+' · '+esc(M.platform)+(M.paceName?' · pace '+esc(M.paceName):'')+' · scan took '+esc(Math.round(M.durationSec))+' s · '+
+  esc(M.skippedLocal)+' local and '+esc(M.skippedExcluded)+' excluded hosts skipped'+(M.skippedInternal?' · '+esc(M.skippedInternal)+' internal skipped':'');
 
 renderChips();
 render();

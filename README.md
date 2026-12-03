@@ -1,4 +1,4 @@
-# PQC Checker 0.2.0
+# PQC Checker 0.3.0
 
 Checks the sites in your browser history for **post-quantum TLS key exchange**
 (hybrid ML-KEM, e.g. `X25519MLKEM768`) and produces an HTML report showing:
@@ -29,7 +29,7 @@ Only folder names are listed, and the only file opened is still `History`.
 `-list-sources` marks these as "auto-detected"; filter with
 `-browsers island` (the first word of the detected name).
 
-Firefox and Safari (opt-in) are planned.
+Firefox and Safari (opt-in) are planned (v0.4 and v0.5).
 
 ## Run it (no admin needed)
 
@@ -52,6 +52,61 @@ xattr -d com.apple.quarantine pqc-checker 2>/dev/null   # once: the binary is no
 The report opens in your browser when the run finishes. On macOS and Linux it is
 saved in `~/PQC Checker Reports/`.
 
+## Corporate use: two steps and a gentle pace
+
+Reading browser databases and then connecting to hundreds of sites from the
+same program is what infostealers do, so EDR tools may stop a one-step run (on
+macOS, CrowdStrike Falcon has flagged it as attempted exfiltration). Split the
+work so each step does only one of those things, and so you can see exactly
+which sites will be contacted before anything connects:
+
+```bash
+./pqc-checker collect                     # reads history, writes a host list; NO network connections
+./pqc-checker scan -in "<host list>" -dry-run   # shows what would be contacted; connects to nothing
+./pqc-checker scan -in "<host list>"      # tests the sites; never opens browser files
+```
+
+- **`collect`** reads only the `History` files and writes
+  `pqc-hosts-<date>.json` to the report folder: hostnames (never URLs), visit
+  counts, last visits, which browsers they came from, and this computer's
+  internal DNS suffixes. It makes no DNS lookups and opens no sockets. The file
+  is readable only by you, because it lists sites you visited. It prints the
+  exact `scan` commands to run next.
+- **Review or edit the list.** Delete sites you don't want contacted, or use
+  `scan -exclude`. `scan` also accepts a plain-text file with one `host`,
+  `host:port` or URL per line (`#` starts a comment), so you can test lists
+  from proxy logs or a CMDB.
+- **`scan`** reads only the host list. It can run on the same computer or
+  another one, such as a lab box or a network without TLS inspection (which
+  also avoids *Inspected* results). From outside the company network, add
+  `-skip-internal`. The report shows when and on which OS each step ran.
+- **The one-step run still works** (`./pqc-checker`, or double-click on
+  Windows) and also uses the gentle pace by default.
+
+CI runs both steps under `strace` on Linux and fails if `collect` opens a
+socket or `scan` opens anything in the home folder.
+
+### Pace
+
+| `-pace` | Sites at once | New connections | Same registrable domain | Probes per site | 300 sites |
+|---|---|---|---|---|---|
+| `low` | 1 | ≤ 1/s | one at a time, ≥ 2 s apart | only those needed | ~8–10 min |
+| **`gentle`** (default) | 4 | ≤ 3/s, ±30% jitter | one at a time, ≥ 1 s apart | only those needed | ~3–4 min |
+| `fast` (v0.2 behavior) | 16 | no cap | no limit | all four | ~1 min |
+
+"Same registrable domain" means sites like `login.microsoftonline.com` and
+`outlook.office.com` that share an owner domain (eTLD+1) aren't hit in
+parallel. "Only those needed" gives the same verdicts as all four probes, with
+about 60% fewer connections (see *How sites are tested*). `-concurrency`,
+`-rate` and `-full-probes` override single settings. `scan -dry-run` prints an
+estimate.
+
+Pacing is about being polite to the network and not looking like a port
+sweep. It won't by itself stop an EDR behavior detection; the two-step split
+is what separates reading history from connecting out. If your EDR still
+flags `collect`, allow it in the EDR console (by hash, or by signing
+certificate once releases are signed).
+
 ### Common options
 
 | Flag | Default | Meaning |
@@ -69,7 +124,10 @@ saved in `~/PQC Checker Reports/`.
 | `-open=false` | | don't open the report |
 | `-list-sources` | | show exactly which files would be read, then exit (reads nothing) |
 | `-no-probe` | | list hosts only, no network connections |
-| `-concurrency N`, `-timeout D` | 16, 8s | probing speed |
+| `-pace low\|gentle\|fast` | gentle | how fast and how widely to connect (see *Pace*) |
+| `-concurrency N`, `-rate R`, `-full-probes` | from `-pace` | override one part of the pace |
+| `-timeout D` | 8s | per-handshake timeout |
+| `-skip-internal` | | don't test internal sites |
 
 ## macOS privacy prompts ("would like to access data from other apps")
 
@@ -108,8 +166,11 @@ or a notification pointing to System Settings.
 - **Minimal data.** Only URL → hostname, visit count and last-visit time are
   read. Page titles and URL paths are never stored. Reports contain no username,
   computer name or file paths.
-- **Handshake only.** For each site it does up to four TLS handshakes. No HTTP request is
-  sent, there are no cookies or credentials, and each connection closes after the handshake.
+- **Handshake only.** For each site it does one to four TLS handshakes (usually
+  one or two at the default pace). No HTTP request is sent, there are no
+  cookies or credentials, and each connection closes after the handshake.
+- **Separable steps.** `collect` never touches the network and `scan` never
+  touches browser files (checked with `strace` in CI).
 - **No admin, no installer, no telemetry.** Runs as you (`asInvoker` manifest on
   Windows). It writes only to the report folder. Read-only OS lookups: on macOS
   `/usr/sbin/scutil --proxy` and `--dns`; on Windows the user's Internet Options
@@ -138,8 +199,25 @@ or a notification pointing to System Settings.
 | C · CNSA 2.0 | SecP384r1MLKEM1024, MLKEM1024 | ML-KEM-1024 support |
 | D · Classical | X25519, P-256, P-384 | baseline / reachability |
 
+At `-pace fast` (or with `-full-probes`) every reachable site gets all four.
+At `low` and `gentle` only the probes the verdict depends on run:
+
+| Probe A result | Then runs |
+|---|---|
+| post-quantum group | nothing more: **PQC used** |
+| TLS 1.2 or lower | nothing more: **Legacy TLS** |
+| classical TLS 1.3 | B, to tell **not preferred** from **classical only** |
+| handshake failed | B and D, to tell **breaks with PQC offer** from **unreachable** |
+| timeout / refused / not TLS | D |
+| DNS or proxy error | nothing more |
+
+C runs only with `-policy cnsa2`. With the default `hybrid` policy the CNSA
+column says "not tested". Tests check that every verdict matches the
+all-probes result.
+
 Verdicts: **PQC used**, **PQC supported, not preferred**, **Classical only**,
-**Legacy TLS (≤ 1.2)**, **Breaks with PQC offer**, **Inspected by proxy**, **Unreachable**.
+**Legacy TLS (≤ 1.2)**, **Breaks with PQC offer**, **Inspected by proxy**, **Unreachable**,
+**Not tested** (`-no-probe`, `-skip-internal`, or an interrupted run).
 
 **TLS inspection.** Each certificate is checked against bundled public roots
 (Mozilla) and the operating system's trust store (macOS Keychain, Windows

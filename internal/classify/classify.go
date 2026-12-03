@@ -22,6 +22,7 @@ const (
 	PQBreaks        = "pq-breaks"         // fails when PQ is offered, works without it
 	Inspected       = "inspected"         // TLS inspection proxy answered; site not measured
 	Unreachable     = "unreachable"       // no TLS connection possible
+	NotTested       = "not-tested"        // not probed (-no-probe, -skip-internal, interrupted run)
 )
 
 // Labels for display.
@@ -33,6 +34,7 @@ var Labels = map[string]string{
 	PQBreaks:        "Breaks with PQC offer",
 	Inspected:       "Inspected by proxy",
 	Unreachable:     "Unreachable",
+	NotTested:       "Not tested",
 }
 
 // Policy values.
@@ -43,16 +45,20 @@ const (
 
 // Assessment is the classification of one host.
 type Assessment struct {
-	Verdict     string   `json:"verdict"`
-	Label       string   `json:"label"`
-	UsedPQC     bool     `json:"usedPqc"`     // negotiated PQ with a browser-like offer
-	SupportsPQC bool     `json:"supportsPqc"` // completes a PQ-only handshake
-	CNSA2       bool     `json:"cnsa2"`       // completes an ML-KEM-1024-only handshake
-	Compliant   bool     `json:"compliant"`   // per selected policy
-	Measured    string   `json:"measured"`    // "site" | "proxy" | "none"
-	Severity    int      `json:"severity"`    // 0 (fine) .. 4 (worst)
-	Hint        string   `json:"hint"`
-	Notes       []string `json:"notes,omitempty"`
+	Verdict     string `json:"verdict"`
+	Label       string `json:"label"`
+	UsedPQC     bool   `json:"usedPqc"`     // negotiated PQ with a browser-like offer
+	SupportsPQC bool   `json:"supportsPqc"` // completes a PQ-only handshake
+	CNSA2       bool   `json:"cnsa2"`       // completes an ML-KEM-1024-only handshake
+	// CNSAUntested: the ML-KEM-1024 probe didn't run (only the needed probes
+	// run at the low and gentle paces with the hybrid policy), so CNSA2=false
+	// means "unknown", not "no".
+	CNSAUntested bool     `json:"cnsaUntested,omitempty"`
+	Compliant    bool     `json:"compliant"` // per selected policy
+	Measured     string   `json:"measured"`  // "site" | "proxy" | "none"
+	Severity     int      `json:"severity"`  // 0 (fine) .. 4 (worst)
+	Hint         string   `json:"hint"`
+	Notes        []string `json:"notes,omitempty"`
 }
 
 // Assess classifies a host from its probe results and trust status.
@@ -62,6 +68,7 @@ func Assess(r map[probe.Kind]probe.Result, trustStatus, policy string) Assessmen
 	as.UsedPQC = a.OK && a.PQ
 	as.SupportsPQC = b.OK || as.UsedPQC
 	as.CNSA2 = c.OK || (a.OK && a.CNSA2)
+	_, cRan := r[probe.KindCNSA]
 	as.Measured = "site"
 
 	switch {
@@ -94,6 +101,7 @@ func Assess(r map[probe.Kind]probe.Result, trustStatus, policy string) Assessmen
 	} else {
 		as.Compliant = as.SupportsPQC && as.Measured == "site"
 	}
+	as.CNSAUntested = !cRan && !as.CNSA2 && as.Measured == "site" && as.Verdict != LegacyTLS // TLS ≤ 1.2 rules PQ out
 	as.Label = Labels[as.Verdict]
 	as.Severity = severity(as, policy)
 	as.Hint = hint(as.Verdict, a, d)
@@ -152,8 +160,11 @@ func notes(a, b, c, d probe.Result, as Assessment) []string {
 		}
 		n = append(n, "Server sent a HelloRetryRequest for "+g+" (costs an extra round trip).")
 	}
-	if as.SupportsPQC && !as.CNSA2 {
+	if as.SupportsPQC && !as.CNSA2 && !as.CNSAUntested {
 		n = append(n, "Supports ML-KEM-768 hybrids but not ML-KEM-1024 (CNSA 2.0).")
+	}
+	if as.CNSAUntested {
+		n = append(n, "ML-KEM-1024 (CNSA 2.0) support wasn't tested at this pace; use -policy cnsa2 or -pace fast to check it.")
 	}
 	if as.CNSA2 {
 		n = append(n, "Supports ML-KEM-1024 (CNSA 2.0 grade).")
@@ -162,6 +173,11 @@ func notes(a, b, c, d probe.Result, as Assessment) []string {
 		n = append(n, "PQ-only handshake rejected with alert "+b.Alert+".")
 	}
 	return n
+}
+
+// NotTestedAssessment returns the assessment for a host that wasn't probed.
+func NotTestedAssessment(hint string) Assessment {
+	return Assessment{Verdict: NotTested, Label: Labels[NotTested], Measured: "none", Hint: hint}
 }
 
 // Priority ranks what to fix first: severity × visit weight × recency.
