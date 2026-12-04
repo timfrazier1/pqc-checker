@@ -41,8 +41,21 @@ jobs:
           GOOS=windows GOARCH=amd64 go vet ./...
           GOOS=windows GOARCH=arm64 go vet ./...
 
-      - name: Test (includes the least-privilege safety gate)
+      # strace lets the tests trace the real binary: collect must open no
+      # sockets, scan must not touch the home folder, collect must open no
+      # profile file other than History, and an -internal-only scan must not
+      # connect to any public address.
+      - name: Install strace
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq strace
+
+      - name: Test (includes the least-privilege safety gate and syscall traces)
         run: go test -race -count=1 ./...
+
+      - name: Confirm the syscall-trace tests ran (not skipped)
+        run: |
+          go test -count=1 -v -run 'TestTrace' ./cmd/pqc-checker | tee trace.txt
+          if grep -q -- '--- SKIP' trace.txt; then echo "trace tests were skipped"; exit 1; fi
+          test "$(grep -c -- '--- PASS: TestTrace' trace.txt)" -eq 4
 
       - name: Check for known vulnerabilities
         run: |
@@ -53,7 +66,7 @@ jobs:
 
       - name: Cross-compile all targets
         run: |
-          ./scripts/build.sh "0.2.0-ci.${GITHUB_RUN_NUMBER}"
+          ./scripts/build.sh "0.3.0-ci.${GITHUB_RUN_NUMBER}"
           ls -l dist/
 
       # Test builds for hands-on testing (e.g. on Windows) without cutting a
@@ -94,3 +107,5 @@ jobs:
           go build -o pqc-checker-ci ./cmd/pqc-checker
           ./pqc-checker-ci -version
           ./pqc-checker-ci -list-sources
+          ./pqc-checker-ci collect -out ci-out
+          ./pqc-checker-ci scan -in "$(ls ci-out/pqc-hosts-*.json)" -dry-run

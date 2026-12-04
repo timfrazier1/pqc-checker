@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds PQC Checker binaries into dist/ (pure Go, no CGO).
 #
-#   scripts/build.sh 0.2.0                          # every supported target
-#   scripts/build.sh 0.2.0 windows/amd64 linux/arm64
+#   scripts/build.sh 0.3.0                          # every supported target
+#   scripts/build.sh 0.3.0 windows/amd64 linux/arm64
 #
 # Windows builds embed a manifest (asInvoker: never asks for admin; long-path
 # aware), version information and the icon, generated with go-winres from

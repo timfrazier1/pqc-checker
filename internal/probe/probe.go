@@ -51,7 +51,7 @@ type Result struct {
 	HRRGroup   string `json:"hrrGroup,omitempty"`
 	ALPN       string `json:"alpn,omitempty"`
 	DurationMs int64  `json:"durationMs"`
-	ErrorKind  string `json:"errorKind,omitempty"` // dns|timeout|refused|reset|alert|not-tls|proxy|version|error
+	ErrorKind  string `json:"errorKind,omitempty"` // dns|timeout|refused|reset|alert|not-tls|proxy|blocked|version|error
 	Error      string `json:"error,omitempty"`
 	Alert      string `json:"alert,omitempty"`
 	VersionNum uint16 `json:"versionNum,omitempty"`
@@ -170,7 +170,10 @@ func classifyErr(err error, wi *WireInfo) (string, string) {
 	var alertErr tls.AlertError
 	var recErr tls.RecordHeaderError
 	var proxyErr *ProxyError
+	var blockedErr *BlockedError
 	switch {
+	case errors.As(err, &blockedErr):
+		return "blocked", msg
 	case errors.As(err, &proxyErr):
 		return "proxy", msg
 	case errors.As(err, &dnsErr):
