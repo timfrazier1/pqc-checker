@@ -81,7 +81,7 @@ jobs:
             rm -rf "$pkg"
           done
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: release-macos
           path: dist/*.tar.gz
@@ -133,7 +133,7 @@ jobs:
             Remove-Item -Recurse $pkg
           }
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: dist/*.zip
@@ -180,7 +180,7 @@ jobs:
             rm -rf "$pkg"
           done
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: dist/*.tar.gz
